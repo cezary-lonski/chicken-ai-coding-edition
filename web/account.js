@@ -87,15 +87,17 @@ $('#transfer').onsubmit = async e => {
   const check = await db.rpc('przelew_w_aplikacji', { kod, platne: false });
   if (check.error) return say(check.error.message);
   const { kwota, od, darmowy } = check.data;
-  if (!confirm(darmowy ? `Odebrać darmowe ${kwota} monetek?` : `Pobrać ${kwota} monetek z konta „${od}”?`)) return;
+  if (!await ask(darmowy ? `Odebrać darmowe ${kwota} monetek?` : `Pobrać ${kwota} monetek z konta „${od}”?`, darmowy ? 'Odbierz' : 'Zapłać')) return;
   const paid = await db.rpc('przelew_w_aplikacji', { kod, platne: true });
   say(paid.error ? paid.error.message : `Zapłacone: +${kwota} 🪙 w aplikacji`);
   if (!paid.error) $('#transfer-code').value = '';
   refresh();
 };
 document.querySelectorAll('[data-plan]').forEach(b => b.onclick = async () => {
-  if (!db || !confirm(`Kupić ${b.textContent} na 7 dni?`)) return;
-  const { error } = await db.rpc('kup_plan', { nowy: b.dataset.plan });
+  const { plan: nowy, period } = b.dataset;
+  const co = `${nowy[0].toUpperCase() + nowy.slice(1)} na ${period === 'miesiac' ? 'miesiąc' : 'tydzień'} za ${b.textContent}`;
+  if (!db || !await ask(`Kupić ${co}?`, 'Kup')) return;
+  const { error } = await db.rpc('kup_plan_na', { nowy, okres: period });
   say(error ? error.message : 'Plan włączony! 🐔');
   refresh();
 });

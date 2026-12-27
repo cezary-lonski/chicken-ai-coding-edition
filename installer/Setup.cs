@@ -18,7 +18,8 @@ class Setup : Form
 
     readonly CheckBox fast = Box("szybki: Qwen2.5-Coder 3B (1,9 GB)", true);
     readonly CheckBox chat = Box("normalny: Qwen2.5-VL 7B (6,0 GB)", true);
-    readonly CheckBox smart = Box("mądry + całe kodowanie: Qwen2.5-Coder 14B (9,0 GB)", true);
+    readonly CheckBox smart = Box("mądry (rozmowa i kod): Qwen2.5-Coder 14B (9,0 GB)", true);
+    readonly CheckBox quick = Box("szybki kod: Qwen2.5-Coder 7B (4,7 GB)", true);
     readonly CheckBox turbo = Box("szybki: SDXL Turbo (6,9 GB)", true);
     readonly CheckBox flux = Box("dokładny: FLUX.1 schnell Q4 (12,3 GB)", false);
     readonly CheckBox music = Box("szybki i dokładny: ACE-Step, jeden model (7,7 GB)", true);
@@ -31,12 +32,12 @@ class Setup : Form
 
     static CheckBox Box(string text, bool on) { return new CheckBox { Text = text, Checked = on, Width = 500, Height = 24, Margin = new Padding(14, 0, 0, 0) }; }
     static Label Head(string text) { return new Label { Text = text, Width = 500, Height = 22, Font = new Font("Segoe UI", 10, FontStyle.Bold), Margin = new Padding(0, 6, 0, 0) }; }
-    CheckBox[] Boxes() { return new[] { fast, chat, smart, turbo, flux, music, three }; }
+    CheckBox[] Boxes() { return new[] { fast, chat, smart, quick, turbo, flux, music, three }; }
     void Lock(bool on) { go.Enabled = !on; foreach (var b in Boxes()) b.Enabled = !on; }
 
     double Total()
     {
-        double[] sizes = { 1.9, 6.0, 9.0, 6.9, 12.3, 7.7, 4.9 };
+        double[] sizes = { 1.9, 6.0, 9.0, 4.7, 6.9, 12.3, 7.7, 4.9 };
         double sum = 0;
         var boxes = Boxes();
         for (int i = 0; i < boxes.Length; i++) if (boxes[i].Checked) sum += sizes[i];
@@ -47,7 +48,7 @@ class Setup : Form
     Setup()
     {
         Text = "Instalator Chicken AI Coding";
-        ClientSize = new Size(540, 570);
+        ClientSize = new Size(540, 595);
         AutoScroll = true;
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = false;
@@ -58,7 +59,7 @@ class Setup : Form
         panel.AutoScroll = true;
         panel.Controls.Add(new Label { Text = "Chicken AI Coding: wybierz, co pobrać", Width = 500, Height = 34, Font = new Font("Segoe UI", 14, FontStyle.Bold) });
         panel.Controls.Add(new Label { Text = "Odznacz efforty, których nie chcesz, żeby zaoszczędzić miejsce.", Width = 500, Height = 22 });
-        panel.Controls.AddRange(new Control[] { Head("Tekst i kod"), fast, chat, smart, Head("Obrazy"), turbo, flux, Head("Muzyka"), music, Head("3D"), three });
+        panel.Controls.AddRange(new Control[] { Head("Tekst i kod"), fast, chat, smart, quick, Head("Obrazy"), turbo, flux, Head("Muzyka"), music, Head("3D"), three });
         panel.Controls.Add(total);
         panel.Controls.Add(new Label { Text = "Brakujący Python i Ollama (ok. 2,1 GB) doinstalują się same.", Width = 500, Height = 22 });
         panel.Controls.AddRange(new Control[] { go, bar, status });
@@ -80,6 +81,7 @@ class Setup : Form
             if (fast.Checked) models.Add("qwen2.5-coder:3b");
             if (chat.Checked) models.Add("qwen2.5vl:7b");
             if (smart.Checked) models.Add("qwen2.5-coder:14b");
+            if (quick.Checked) models.Add("qwen2.5-coder:7b");
             var parts = new List<string>();
             if (turbo.Checked) parts.Add("turbo");
             if (flux.Checked) parts.Add("flux");

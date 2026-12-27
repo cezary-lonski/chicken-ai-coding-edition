@@ -75,3 +75,13 @@ canvas.wave{display:block;margin-top:6px;cursor:pointer}
 .shine{background:linear-gradient(90deg,#b08a4a 30%,var(--ink) 50%,#b08a4a 70%) 0 0/200% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:shine 1.6s linear infinite}
 @keyframes spin{to{transform:rotate(1turn)}}
 @keyframes shine{from{background-position:100% 0}to{background-position:-100% 0}}
+dialog.ask{width:min(360px,90vw);height:fit-content;padding:20px;border-radius:18px;align-items:center;box-shadow:0 18px 50px #4a1c1240}
+dialog.ask[open]{animation:in .2s ease-out}
+dialog.ask::backdrop{background:#4a1c1255}
+dialog.ask img{width:64px;height:64px;object-fit:contain}
+dialog.ask p{margin:4px 0 8px;font-size:16px}
+.ask-row{display:flex;gap:10px;justify-content:center}
+.ask-row button{min-width:110px}
+.prices{display:grid;grid-template-columns:auto 1fr 1fr;gap:8px 10px;align-items:center;margin:10px 0}
+.coding .spin,.coding .shine{animation-delay:var(--t)}
+body[data-view="chat"] .only-code,body[data-view="code"] .only-chat{display:none}

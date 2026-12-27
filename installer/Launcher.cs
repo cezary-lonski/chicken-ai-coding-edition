@@ -67,8 +67,12 @@ class ChickenAI : Form
 
     string Server()
     {
-        if (Get("") != null)
-            return Get("api/version") != null ? null : "W tle działa jeszcze stara wersja. Uruchom komputer ponownie i włącz aplikację.";
+        if (Get("") != null)  // serwer został po poprzednim razie: wyłącz go, żeby aktualizacja mogła wejść
+        {
+            Get("api/quit", "{}");
+            for (int i = 0; i < 20 && Get("") != null; i++) Thread.Sleep(500);
+            if (Get("") != null) return "W tle działa jeszcze stara wersja. Uruchom komputer ponownie i włącz aplikację.";
+        }
         using (var update = Python("updater.py"))
             if (!update.WaitForExit(120000)) update.Kill();
         Python("app.py --no-window");

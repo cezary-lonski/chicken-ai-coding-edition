@@ -25,6 +25,7 @@ function render(box, text, born) {
     const nl = part.indexOf('\n');
     const lang = part.slice(0, Math.max(nl, 0)).trim() || 'kod';
     const code = part.slice(nl + 1).replace(/\n$/, '');
+    if (born) { box.append(coding(code)); return; }  // w trakcie pisania kodu nie pokazujemy
     const wrap = el('div', 'code'), head = el('div');
     head.append(el('span', '', lang));
     if (lang.toLowerCase() === 'html') head.append(button('▶ Podgląd', () => { $('#preview iframe').srcdoc = code; $('#preview').showModal(); }));
@@ -32,6 +33,13 @@ function render(box, text, born) {
     wrap.append(head, el('pre', '', code));
     box.append(wrap);
   });
+}
+
+function coding(code) {
+  const e = el('div', 'think coding'), lines = code ? code.split('\n').length : 0;
+  e.style.setProperty('--t', -performance.now() / 1000 + 's');  // przerysowanie nie cofa animacji
+  e.append(el('span', 'spin'), el('span', 'shine', 'Koduję…'), el('small', '', lines > 1 ? lines + ' linii' : ''));
+  return e;
 }
 
 function words(text, offset, born) {
@@ -58,7 +66,9 @@ function typer(box, reply, stop) {
     // w trakcie pisania: ostatnie słowo może być urwane, a jedno gotowe czeka w zapasie
     const ready = ended ? all.length : Math.max(all.length - 2, 0);
     if (shown < ready) {
-      const step = stop.aborted ? ready : Math.max(1, Math.floor((ready - shown) / 12));  // zaległości nadrabia szybciej
+      // zaległości nadrabia szybciej, a schowany kod od razu w całości
+      const hidden = reply.content.slice(0, all[shown].index).split('```').length % 2 === 0;
+      const step = stop.aborted || hidden ? ready : Math.max(1, Math.floor((ready - shown) / 12));
       const log = $('#log'), atEnd = log.scrollHeight - log.scrollTop - log.clientHeight < 80;
       for (const m of all.slice(shown, shown += Math.min(step, ready - shown))) born.set(m.index, performance.now());
       const last = all[shown - 1];
@@ -124,9 +134,9 @@ function list() {
   const q = $('#search').value.toLowerCase();
   $('#chats').replaceChildren(...chats.filter(c => c.mode === mode && c.title.toLowerCase().includes(q)).map(c => {
     const d = el('div', c === current ? 'on' : '');
-    d.append(el('span', '', c.title), button('✕', e => {
+    d.append(el('span', '', c.title), button('✕', async e => {
       e.stopPropagation();
-      if (busy || !confirm('Usunąć rozmowę „' + c.title + '”?')) return;
+      if (busy || !await ask('Usunąć rozmowę „' + c.title + '”?', 'Usuń') || busy) return;
       chats = chats.filter(x => x !== c); if (current === c) current = null; save(); draw();
     }));
     d.onclick = () => { if (!busy) { current = c; draw(); } };
@@ -139,13 +149,26 @@ function setMode(m) {
   if (busy) return;
   mode = m; localStorage.setItem('chicken-mode', m); current = null;
   document.querySelectorAll('[data-mode]').forEach(b => b.classList.toggle('on', b.dataset.mode === m));
+  document.body.dataset.view = m;
   draw();
+}
+
+// po pierwszej odpowiedzi model sam nazywa rozmowę; do tego czasu widać początek polecenia
+async function rename(chat, model) {
+  if (chat.messages.length !== 2) return;
+  try {
+    const r = await (await fetch('api/title', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: chat.messages[0].content, model }) })).json();
+    if (!r.title || !chats.includes(chat)) return;
+    chat.title = r.title;
+    save(); list();
+    if (current === chat) $('#title').textContent = chat.title;
+  } catch { /* zostaje dotychczasowa nazwa */ }
 }
 
 async function make(kind, prompt) {
   if (busy) return;
   const text = (prompt || $('#input').value).trim();
-  if (!text) return alert('Napisz w polu, co mam zrobić.');
+  if (!text) return tell('Napisz w polu, co mam zrobić.');
   if (!current) { current = { title: text.slice(0, 40), mode, messages: [], tokens: 0 }; chats.unshift(current); }
   const chat = current;
   chat.messages.push({ role: 'user', content: text });
@@ -166,6 +189,7 @@ async function make(kind, prompt) {
   busy = null;
   chat.messages.push(reply);
   save(); draw();
+  rename(chat);
   const img = [...document.querySelectorAll('#log img.made')].pop();
   if (reply.media?.endsWith('.png') && img) Live.reveal(img);
 }
@@ -184,14 +208,39 @@ function intent(text) {
   return null;
 }
 
+// „odpal chroma i wejdź na ...” — tylko z tego, co wpisał użytkownik, nigdy z odpowiedzi modelu
+function site(text) {
+  if (!/^\s*(?:(?:proszę|prosze|hej|teraz)[\s,]+)?(odpal|otwórz|otworz|włącz|wlacz|uruchom|wejdź|wejdz|wejć|wejdż)(?!\p{L})/iu.test(text)) return null;
+  const found = text.match(/https?:\/\/[^\s"]+|(?<![\w@.-])(?:[\w-]+\.)+(?:pl|com|net|org|io|dev|eu|app|gg|tv|edu|gov)(?![\w-])(?:\/[^\s"]*)?/i);
+  if (found) { const url = found[0].replace(/[.,!?)]+$/, ''); return /^https?:/i.test(url) ? url : 'https://' + url; }
+  return /(?<!\p{L})(chrom|przegl[aą]dark)/iu.test(text) && !/(?<!\p{L})(kod|program|skrypt|gr[aęy])/iu.test(text) ? '' : null;
+}
+
+async function browse(text, url) {
+  if (!['max', 'ultra'].includes(window.Konto?.plan())) return tell('Otwieranie stron w Chrome jest od planu Max.');
+  if (!await ask(url ? `Otworzyć ${url} w osobnym Chrome (bez Twojego konta)?` : 'Otworzyć osobny Chrome (bez Twojego konta)?', 'Otwórz') || busy) return;
+  if (!current) { current = { title: text.slice(0, 40), mode, messages: [], tokens: 0 }; chats.unshift(current); }
+  const chat = current;
+  let answer;
+  try {
+    const r = await (await fetch('api/browser', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url }) })).json();
+    answer = r.error ? '⚠️ ' + r.error : `Otworzyłem ${url || 'przeglądarkę'} w osobnym Chrome.`;
+  } catch { answer = '⚠️ Nie udało się otworzyć przeglądarki.'; }
+  chat.messages.push({ role: 'user', content: text }, { role: 'assistant', content: answer });
+  $('#input').value = '';
+  save(); draw();
+}
+
 async function send() {
   if (busy) return busy.abort();
   const text = $('#input').value.trim();
   if (!text) return;
-  const ask = mode === 'chat' && intent(text);
-  if (ask) return make(...ask);
+  const url = site(text);
+  if (url !== null) return browse(text, url);
+  const made = mode === 'chat' && intent(text);
+  if (made) return make(...made);
   const limit = window.Konto?.blocked();
-  if (limit) return alert(limit + ' Poczekaj albo kup wyższy plan.');
+  if (limit) return tell(limit + ' Poczekaj albo kup wyższy plan.');
   if (!current) { current = { title: text.slice(0, 40), mode, messages: [], tokens: 0 }; chats.unshift(current); }
   const chat = current;
   chat.messages.push({ role: 'user', content: text });
@@ -207,7 +256,7 @@ async function send() {
   try {
     const res = await fetch('api/chat', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: busy.signal,
-      body: JSON.stringify({ mode, effort: $('#effort').value, messages: chat.messages.map(({ role, content }) => ({ role, content })) })
+      body: JSON.stringify({ mode, effort: $('#effort').value, coding: $('#coding').value, messages: chat.messages.map(({ role, content }) => ({ role, content })) })
     });
     if (!res.ok) throw new Error('Serwer odpowiedział ' + res.status);
     const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
@@ -237,6 +286,7 @@ async function send() {
   render(box, reply.content);
   body.querySelector('.meta').textContent = reply.info;
   list();
+  rename(chat, reply.info.split(' · ')[0]);  // ten sam model, żeby nie ładować drugiego
 }
 
 document.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => setMode(b.dataset.mode));
@@ -246,6 +296,38 @@ document.querySelectorAll('.bar select').forEach(s => {
     localStorage.setItem('chicken-' + s.id, s.value);
   };
 });
+// szybki kod potrzebuje osobnego modelu: pobranie dopiero po zgodzie
+let pulling = false;
+async function needCoder() {
+  if (mode !== 'code' || $('#coding').value !== 'szybki' || pulling) return;
+  try {
+    if ((await (await fetch('api/coder')).json()).fast) return;
+    if (!await ask('Szybkie kodowanie potrzebuje modelu Qwen2.5-Coder 7B (4,7 GB). Pobrać? Do tego czasu koduje mądry.', 'Pobierz') || pulling) return;
+    pulling = true;
+    const res = await fetch('api/coder', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+    let buf = '', ok = false;
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      const lines = (buf + value).split('\n');
+      buf = lines.pop();
+      for (const line of lines) {
+        const d = JSON.parse(line);
+        if (d.error) throw new Error(d.error);
+        if (d.total && d.completed) $('#pulling').textContent = ' pobieram ' + Math.floor(100 * d.completed / d.total) + '%';
+        if (d.status === 'success') ok = true;
+      }
+    }
+    if (!ok) throw new Error('pobieranie przerwane');
+    tell('Szybki model do kodu jest gotowy.');
+  } catch (e) { tell('Nie udało się pobrać modelu: ' + e.message); }
+  pulling = false;
+  $('#pulling').textContent = '';
+}
+$('#coding').addEventListener('change', needCoder);
+document.querySelector('[data-mode="code"]').addEventListener('click', needCoder);
+
 $('#send').onclick = send;
 $('#make-image').onclick = () => make('obraz');
 $('#make-music').onclick = () => make('muzyka');

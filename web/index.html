@@ -17,7 +17,8 @@
     <div class="box">
       <textarea id="input" rows="2" placeholder="Message Chicken AI... Ask anything about code"></textarea>
       <div class="bar">
-        <label>Effort <select id="effort"><option value="szybki">szybki</option><option value="normalny" selected>normalny</option><option value="madry">mądry</option></select></label>
+        <label class="only-chat">Effort <select id="effort"><option value="szybki">szybki</option><option value="normalny" selected>normalny</option><option value="madry">mądry</option></select></label>
+        <label class="only-code">⌨ Kod <select id="coding"><option value="szybki" selected>szybki</option><option value="madry">mądry</option></select><small id="pulling"></small></label>
         <label>🖼 Graphic <select class="gen" id="graphic"><option>szybki</option><option>dokładny</option></select></label>
         <label>♪ Music <select class="gen" id="music"><option>szybki</option><option>dokładny</option></select></label>
         <label>⬡ 3D <select class="gen" id="three"><option>szybki</option><option>dokładny</option></select></label>
@@ -43,7 +44,12 @@
       <button class="primary">Zapłać</button>
     </form>
     <p><a href="https://kurczak.lonski.pl/przelew/" target="_blank" rel="noopener">Skąd wziąć kod? Zrób przelew na stronie</a></p>
-    <p>Plany na 7 dni:<br><button data-plan="pro">Pro · 100 🪙</button> <button data-plan="max">Max · 250 🪙</button> <button data-plan="ultra">Ultra · 600 🪙</button></p>
+    <div class="prices">
+      <span></span><small>tydzień</small><small>miesiąc</small>
+      <b>Pro</b><button data-plan="pro" data-period="tydzien">500 🪙</button><button data-plan="pro" data-period="miesiac">1000 🪙</button>
+      <b>Max</b><button data-plan="max" data-period="tydzien">1500 🪙</button><button data-plan="max" data-period="miesiac">5000 🪙</button>
+      <b>Ultra</b><button data-plan="ultra" data-period="tydzien">3000 🪙</button><button data-plan="ultra" data-period="miesiac">10000 🪙</button>
+    </div>
     <button id="logout">Wyloguj</button>
   </div>
   <p id="account-msg" role="status"></p>
@@ -62,6 +68,7 @@
   <p id="studio-status" role="status"></p>
   <button id="studio-install" class="primary">Zainstaluj (16,6 GB)</button> <button id="studio-later">Zamknij</button>
 </dialog>
+<script src="dialog.js"></script>
 <script src="studio.js"></script>
 <script src="games.js"></script>
 <script type="module" src="https://cdn.jsdelivr.net/npm/@google/model-viewer@4.0.0/dist/model-viewer.min.js"></script>

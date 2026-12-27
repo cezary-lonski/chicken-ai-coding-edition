@@ -65,7 +65,7 @@ async function tick() {
 btn.onclick = () => {
   on = !on;
   localStorage.setItem('chicken-phone', on ? '1' : '0');
-  if (on && window.Konto?.plan() !== 'ultra') alert('Zlecenia z telefonu są w planie Ultra. Zaloguj się na konto z tym planem.');
+  if (on && window.Konto?.plan() !== 'ultra') tell('Zlecenia z telefonu są w planie Ultra. Zaloguj się na konto z tym planem.');
   tick();
 };
 // zegar w workerze: przeglądarka nie spowalnia go, gdy okno jest zminimalizowane
