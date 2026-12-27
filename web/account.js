@@ -1,0 +1,102 @@
+// Chicken Account: logowanie, monetki i plany. Bez internetu aplikacja działa jako Free.
+const URL_ = 'https://ieaxhrpooakjmepexsoh.supabase.co';
+const KEY = 'sb_publishable_rZYwXV-AIpYTqbZsT-w4nw_fEM-2zmJ';
+const $ = s => document.querySelector(s);
+const PLANS = { free: [1e6, 20e6], pro: [5e6, 50e6], max: [15e6, 150e6], ultra: [Infinity, Infinity] };
+let db = null, profile = null;
+
+const plan = () => profile && profile.plan !== 'free' && new Date(profile.plan_until) > new Date() ? profile.plan : 'free';
+const usageKey = () => 'chicken-usage-' + (profile ? profile.id : 'gosc');
+function usage() {
+  const week = Date.now() - 7 * 864e5;
+  return JSON.parse(localStorage.getItem(usageKey()) || '[]').filter(u => u[0] > week);
+}
+const sum = since => usage().filter(u => u[0] > since).reduce((s, u) => s + u[1], 0);
+const short = n => n === Infinity ? '∞' : n >= 1e6 ? +(n / 1e6).toFixed(1) + 'M' : n >= 1e3 ? +(n / 1e3).toFixed(1) + 'k' : String(n);
+
+window.Konto = {
+  plan,
+  db: () => db,
+  addTokens(n) { localStorage.setItem(usageKey(), JSON.stringify([...usage(), [Date.now(), n]])); draw(); },
+  blocked() {
+    const [h3, week] = PLANS[plan()];
+    if (sum(Date.now() - 3 * 36e5) >= h3) return 'Limit na 3 godziny wykorzystany.';
+    if (sum(0) >= week) return 'Limit tygodniowy wykorzystany.';
+    return '';
+  }
+};
+
+function draw() {
+  const p = plan(), [h3, week] = PLANS[p];
+  $('#who').textContent = (profile ? profile.login : 'Gość') + ' · ' + p.toUpperCase() + ' Plan';
+  $('#limits').textContent = `3 h: ${short(sum(Date.now() - 3 * 36e5))}/${short(h3)} · tydzień: ${short(sum(0))}/${short(week)}`;
+  const effort = $('#effort');
+  if (p === 'free') effort.value = 'normalny';
+  effort.disabled = p === 'free';
+  effort.title = p === 'free' ? 'Effort od planu Pro' : '';
+  $('#login-form').hidden = !!profile;
+  $('#me').hidden = !profile;
+  if (profile) {
+    $('#balance').textContent = `Portfel w aplikacji: ${profile.portfel} 🪙`;
+    $('#until').textContent = p === 'free' ? 'Masz plan Free.' : `Plan ${p.toUpperCase()} do ${new Date(profile.plan_until).toLocaleDateString('pl')}`;
+  }
+}
+
+async function refresh() {
+  if (!db) return draw();
+  const { data: { session } } = await db.auth.getSession();
+  if (!session) { profile = null; return draw(); }
+  const { data, error } = await db.from('profiles').select('id,login,portfel,plan,plan_until').single();
+  if (error) $('#account-msg').textContent = 'Nie udało się pobrać konta.';
+  else profile = data;
+  draw();
+}
+
+$('#account-btn').onclick = () => {
+  $('#account-msg').textContent = db ? '' : 'Brak połączenia z kontami (sprawdź internet).';
+  $('#account').showModal();
+  refresh();
+};
+$('#account-close').onclick = () => $('#account').close();
+$('#login-form').onsubmit = async e => {
+  e.preventDefault();
+  if (!db) return;
+  const creds = { email: $('#login').value + '@konta.kurczak.lonski.pl', password: $('#pass').value };
+  const up = e.submitter.value === 'up';
+  $('#account-msg').textContent = 'Chwila…';
+  const { error } = up ? await db.auth.signUp(creds) : await db.auth.signInWithPassword(creds);
+  const why = { user_already_exists: 'Ten login jest już zajęty.', invalid_credentials: 'Zły login lub hasło.' };
+  $('#account-msg').textContent = error ? why[error.code] || error.message : '';
+  if (!error) $('#pass').value = '';
+  refresh();
+};
+$('#logout').onclick = async () => { await db.auth.signOut({ scope: 'local' }); refresh(); };
+const say = text => { $('#account-msg').textContent = text; };
+$('#transfer').onsubmit = async e => {
+  e.preventDefault();
+  if (!db) return;
+  const kod = $('#transfer-code').value;
+  const check = await db.rpc('przelew_w_aplikacji', { kod, platne: false });
+  if (check.error) return say(check.error.message);
+  const { kwota, od, darmowy } = check.data;
+  if (!confirm(darmowy ? `Odebrać darmowe ${kwota} monetek?` : `Pobrać ${kwota} monetek z konta „${od}”?`)) return;
+  const paid = await db.rpc('przelew_w_aplikacji', { kod, platne: true });
+  say(paid.error ? paid.error.message : `Zapłacone: +${kwota} 🪙 w aplikacji`);
+  if (!paid.error) $('#transfer-code').value = '';
+  refresh();
+};
+document.querySelectorAll('[data-plan]').forEach(b => b.onclick = async () => {
+  if (!db || !confirm(`Kupić ${b.textContent} na 7 dni?`)) return;
+  const { error } = await db.rpc('kup_plan', { nowy: b.dataset.plan });
+  say(error ? error.message : 'Plan włączony! 🐔');
+  refresh();
+});
+// po powrocie z przelewu odśwież saldo i plan
+addEventListener('focus', () => refresh());
+
+draw();
+try {
+  const { createClient } = await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm');
+  db = createClient(URL_, KEY);
+  await refresh();
+} catch { /* offline */ }

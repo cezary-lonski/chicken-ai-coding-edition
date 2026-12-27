@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="pl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Chicken AI Programming</title><link rel="icon" href="img/chicken.ico"><link rel="stylesheet" href="style.css"></head>
+<body>
+<aside id="side">
+  <div class="brand"><img src="img/logo_t.png" alt=""><b>Chicken AI<span>Programming</span></b>
+    <div class="modes"><button data-mode="chat" title="Tryb chat">💬</button><button data-mode="code" title="Tryb code">&lt;/&gt;</button></div></div>
+  <button id="new" class="primary">+ New chat</button>
+  <input id="search" placeholder="🔍 Search chats">
+  <nav id="chats"></nav>
+  <div class="plan"><div id="total"></div><small id="limits"></small><button id="account-btn">👤 <span id="who">Gość</span></button></div>
+</aside>
+<main>
+  <header><button id="menu">☰</button><span id="title"></span><button id="games-btn">🎮 Minigry</button><button id="studio-btn">🎨 Studio</button><button id="phone-btn" title="Zlecenia z telefonu (plan Ultra)">📱 Telefon: wył.</button></header>
+  <section id="log"></section>
+  <footer>
+    <div class="box">
+      <textarea id="input" rows="2" placeholder="Message Chicken AI... Ask anything about code"></textarea>
+      <div class="bar">
+        <label>Effort <select id="effort"><option value="szybki">szybki</option><option value="normalny" selected>normalny</option><option value="madry">mądry</option></select></label>
+        <label>🖼 Graphic <select class="gen" id="graphic"><option>szybki</option><option>dokładny</option></select></label>
+        <label>♪ Music <select class="gen" id="music"><option>szybki</option><option>dokładny</option></select></label>
+        <label>⬡ 3D <select class="gen" id="three"><option>szybki</option><option>dokładny</option></select></label>
+        <button id="make-image" title="Wygeneruj obraz z opisu">🖼 Obraz</button><button id="make-music" title="Wygeneruj muzykę z opisu">♪ Muzyka</button><button id="make-3d" title="Wygeneruj model 3D z opisu">⬡ Zrób 3D</button><span id="model"></span>
+        <button id="send" class="primary" title="Wyślij">↑</button>
+      </div>
+    </div>
+    <small>Chicken AI can make mistakes. Check important code before using it. · Enter wysyła, Shift+Enter nowa linia</small>
+  </footer>
+</main>
+<dialog id="preview"><button id="close">✕ Zamknij podgląd</button><iframe sandbox="allow-scripts"></iframe></dialog>
+<dialog id="account" class="small">
+  <button id="account-close">✕ Zamknij</button><h2>🐔 Chicken Account</h2>
+  <form id="login-form">
+    <input id="login" placeholder="login" autocomplete="username" required pattern="[a-z0-9_]{3,20}">
+    <input id="pass" type="password" placeholder="hasło (min. 8 znaków)" autocomplete="current-password" required minlength="8">
+    <button class="primary" value="in">Zaloguj</button> <button value="up">Załóż konto</button>
+  </form>
+  <div id="me" hidden>
+    <h3 id="balance"></h3><p id="until"></p>
+    <form id="transfer">
+      <input id="transfer-code" placeholder="wklej kod przelewu" autocomplete="off" required maxlength="60">
+      <button class="primary">Zapłać</button>
+    </form>
+    <p><a href="https://kurczak.lonski.pl/przelew/" target="_blank" rel="noopener">Skąd wziąć kod? Zrób przelew na stronie</a></p>
+    <p>Plany na 7 dni:<br><button data-plan="pro">Pro · 100 🪙</button> <button data-plan="max">Max · 250 🪙</button> <button data-plan="ultra">Ultra · 600 🪙</button></p>
+    <button id="logout">Wyloguj</button>
+  </div>
+  <p id="account-msg" role="status"></p>
+</dialog>
+<dialog id="games" class="small">
+  <div><button id="games-close">✕</button> Gra <select id="game"></select> Tempo <select id="speed"><option value="0.7">wolne</option><option value="1">normalne</option><option value="1.35">szybkie</option></select></div>
+  <canvas id="canvas" width="480" height="320" tabindex="0"></canvas>
+  <small id="game-help"></small>
+</dialog>
+<dialog id="studio" class="small">
+  <h2>🎨 Studio AI</h2>
+  <p><b>Żeby Chicken AI Coding działało w całości, zainstaluj Studio AI</b> (tu: szybkie obrazy i muzyka; dokładne obrazy i 3D zaznaczysz w instalatorze).</p>
+  <p>Do pobrania <b>16,6 GB</b>, na dysku potrzeba około 28 GB.<br>Czas zależy od internetu: przy 300 Mb/s ok. 8 min, przy 100 Mb/s ok. 25 min, przy 20 Mb/s ok. 2 godz.</p>
+  <small>Pobierane z github.com, huggingface.co i 7-zip.org. Model obrazów SDXL Turbo ma licencję Stability AI (użycie komercyjne z ograniczeniami).</small>
+  <progress id="studio-progress" hidden></progress>
+  <p id="studio-status" role="status"></p>
+  <button id="studio-install" class="primary">Zainstaluj (16,6 GB)</button> <button id="studio-later">Zamknij</button>
+</dialog>
+<script src="studio.js"></script>
+<script src="games.js"></script>
+<script type="module" src="https://cdn.jsdelivr.net/npm/@google/model-viewer@4.0.0/dist/model-viewer.min.js"></script>
+<script src="live.js"></script>
+<script src="app.js"></script>
+<script type="module" src="account.js"></script>
+<script src="remote.js"></script>
+</body></html>

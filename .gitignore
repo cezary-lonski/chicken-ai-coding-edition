@@ -1,0 +1,10 @@
+studio/
+__pycache__/
+build/
+*.exe
+update.zip
+*.old
+.claude/
+chicken-account/
+mobile-apk/
+*.jpeg
