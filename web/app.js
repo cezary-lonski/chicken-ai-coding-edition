@@ -70,6 +70,17 @@ function typer(box, reply, stop) {
   return () => { ended = true; return done; };
 }
 
+// znika sam, gdy pierwsze słowo odpowiedzi zastąpi zawartość ramki
+function thinking() {
+  const e = el('div', 'think'), time = el('small'), t0 = Date.now();
+  e.append(el('span', 'spin'), el('span', 'shine', 'Myślę…'), time);
+  const timer = setInterval(() => {
+    if (!e.isConnected) return clearInterval(timer);
+    time.textContent = Math.round((Date.now() - t0) / 1000) + ' s';
+  }, 500);
+  return e;
+}
+
 function message(m) {
   const row = el('div', 'msg' + (m.role === 'user' ? ' user' : ''));
   const body = el('div', 'body');
@@ -142,7 +153,7 @@ async function make(kind, prompt) {
   draw();
   const body = message({ role: 'assistant', content: '' });
   const wait = el('div', 'wait');
-  wait.append(el('div', '', 'Generowanie w toku… musisz cierpliwie czekać 🐔'), button('▶ Zagraj w minigrę', () => Gry.open()));
+  wait.append(button('▶ Zagraj w minigrę', () => Gry.open()));
   body.append(wait);
   const stopLive = Live.start(wait, kind);
   busy = new AbortController();
@@ -188,10 +199,8 @@ async function send() {
   draw();
   const reply = { role: 'assistant', content: '', info: '' };
   const body = message(reply), box = body.children[1];
-  box.append(el('span', 'typing', '🐔'));
-  const wait = el('div', 'wait');
-  wait.append(el('div', '', 'Generowanie w toku…'), button('▶ Zagraj w minigrę', () => Gry.open()), el('small', '', ' Możesz poczekać albo pograć.'));
-  body.append(wait);
+  const think = thinking();
+  box.append(think);
   busy = new AbortController();
   $('#send').textContent = '■';
   const flush = typer(box, reply, busy.signal);
@@ -219,7 +228,6 @@ async function send() {
   } catch (e) {
     reply.content += (reply.content ? '\n\n' : '') + (e.name === 'AbortError' ? '(zatrzymano)' : '⚠️ ' + e.message);
   }
-  wait.remove();
   await flush();
   busy = null;
   $('#send').textContent = '↑';

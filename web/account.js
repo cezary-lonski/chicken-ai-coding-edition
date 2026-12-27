@@ -26,10 +26,18 @@ window.Konto = {
   }
 };
 
+function ring(id, used, max) {
+  const e = $(id), part = Math.min(1, used / max);
+  e.style.setProperty('--p', used && part ? Math.max(part * 100, 3) : 0);  // małe zużycie też widać
+  e.firstChild.textContent = max === Infinity ? '∞' : used && part < .01 ? '<1%' : Math.floor(part * 100) + '%';
+  e.title = `Zużyte ${short(used)} z ${short(max)} tokenów`;
+}
+
 function draw() {
   const p = plan(), [h3, week] = PLANS[p];
   $('#who').textContent = (profile ? profile.login : 'Gość') + ' · ' + p.toUpperCase() + ' Plan';
-  $('#limits').textContent = `3 h: ${short(sum(Date.now() - 3 * 36e5))}/${short(h3)} · tydzień: ${short(sum(0))}/${short(week)}`;
+  ring('#ring3h', sum(Date.now() - 3 * 36e5), h3);
+  ring('#ringweek', sum(0), week);
   const effort = $('#effort');
   if (p === 'free') effort.value = 'normalny';
   effort.disabled = p === 'free';

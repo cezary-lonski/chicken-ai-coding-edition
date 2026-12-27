@@ -10,7 +10,10 @@ OLLAMA = "http://127.0.0.1:11434"
 WEB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
 HOSTS = {f"127.0.0.1:{PORT}", f"localhost:{PORT}"}
 
-BASE = "Jesteś Chicken AI, pomocny asystent z kurczakowym humorem (z umiarem). Odpowiadaj po polsku."
+BASE = ("Jesteś Chicken AI, rzeczowy i poważny asystent. Odpowiadaj po polsku, konkretnie. "
+        "Nie żartuj i nie używaj emoji, chyba że użytkownik o to poprosi. "
+        "Jeśli prośba wymagałaby absurdalnie długiej odpowiedzi (np. liczenia do miliona), nie zaczynaj jej wypisywać: "
+        "napisz krótko, że to się nie zmieści, i zaproponuj lepsze wyjście, np. krótki program.")
 CODE_HINT = " Jesteś w trybie kodowania: dawaj kompletny, działający kod w blokach z nazwą języka. Gry i strony rób jako jeden plik HTML."
 
 # modele z listu: rozmowa wg effortu, kodowanie zawsze mądrym
@@ -104,7 +107,9 @@ class Handler(SimpleHTTPRequestHandler):
             if not model:
                 return self.emit({"text": "Brakuje modelu do tego zadania. Uruchom instalator ChickenAICoding-Setup.exe."})
             self.emit({"model": model})
-            payload = {"model": model, "stream": True, "options": {"num_ctx": 8192},
+            # limit długości, żeby rozmowa nie utknęła na niekończącej się wyliczance
+            options = {"num_ctx": 8192, "num_predict": 3000 if body.get("mode") == "chat" else -1}
+            payload = {"model": model, "stream": True, "options": options,
                        "messages": [{"role": "system", "content": system}]
                                    + body["messages"][-20:]}
             req = urllib.request.Request(OLLAMA + "/api/chat", json.dumps(payload).encode(),
@@ -116,6 +121,8 @@ class Handler(SimpleHTTPRequestHandler):
                         raise RuntimeError(d["error"])
                     out = {"text": d.get("message", {}).get("content", "")}
                     if d.get("done"):
+                        if d.get("done_reason") == "length":
+                            out["text"] += "\n\n(Odpowiedź ucięta. Napisz „dalej”, jeśli mam kontynuować.)"
                         out["tokens"] = d.get("prompt_eval_count", 0) + d.get("eval_count", 0)
                     self.emit(out)
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
