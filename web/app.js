@@ -28,7 +28,7 @@ function render(box, text, born) {
     if (born) { box.append(coding(code)); return; }  // w trakcie pisania kodu nie pokazujemy
     const wrap = el('div', 'code'), head = el('div');
     head.append(el('span', '', lang));
-    if (lang.toLowerCase() === 'html') head.append(button('▶ Podgląd', () => { $('#preview iframe').srcdoc = code; $('#preview').showModal(); }));
+    if (lang.toLowerCase() === 'html') head.append(button('▶ Podgląd', () => { const frame = $('#preview iframe'); frame.onload = () => frame.focus(); frame.srcdoc = code; $('#preview').showModal(); }));
     head.append(button('Kopiuj', () => navigator.clipboard.writeText(code)));
     wrap.append(head, el('pre', '', code));
     box.append(wrap);
@@ -339,3 +339,4 @@ $('#menu').onclick = () => $('#side').classList.toggle('hidden');
 $('#close').onclick = () => $('#preview').close();
 $('#preview').onclose = () => { $('#preview iframe').srcdoc = ''; };
 setMode(mode);
+needCoder();  // gdy aplikacja otwiera się od razu w trybie kodu
