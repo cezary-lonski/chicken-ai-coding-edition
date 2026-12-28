@@ -15,17 +15,32 @@ function chick(g, x, y, s, peck = 0) {
 
 // obraz: jajko się trzęsie, potem otwiera się od środka i pokazuje obraz; (w, h) = rozmiar płótna
 function hatch(g, w, h, t, p, img) {
-  const k = ease(cl((p - .2) * 1.4)), u = h / 120;
+  const u = h / 120;
+  // ostatni wczytany podgląd zostaje na płótnie, bo kolejny wczytuje się przez chwilę
+  if (img?.naturalWidth) {
+    g.kept ||= document.createElement('canvas');
+    g.kept.width = img.naturalWidth; g.kept.height = img.naturalHeight;
+    g.kept.getContext('2d').drawImage(img, 0, 0);
+  }
+  const k = g.kept ? ease(cl((p - .2) * 1.4)) : 0;  // bez obrazu jajko się nie otwiera
   g.clearRect(0, 0, w, h);
   g.fillStyle = C; g.fillRect(0, 0, w, h);
-  g.save(); g.beginPath(); g.ellipse(w / 2, h / 2, k * w * .75, k * h * .85, 0, 0, TAU); g.clip();
-  if (img?.naturalWidth) {
-    const s = Math.max(w / img.naturalWidth, h / img.naturalHeight);
-    g.drawImage(img, (w - img.naturalWidth * s) / 2, (h - img.naturalHeight * s) / 2, img.naturalWidth * s, img.naturalHeight * s);
-  } else { g.fillStyle = L; g.fillRect(0, 0, w, h); }
-  g.restore();
-  if (p < .3) {
-    g.save(); g.translate(w / 2, h / 2); g.rotate(Math.sin(t * 16) * Math.max(.05, p)); oval(g, '#fffaf0', 0, 0, 17 * u, 22 * u); g.restore();
+  if (k) {
+    const s = Math.max(w / g.kept.width, h / g.kept.height);
+    g.save(); g.beginPath(); g.ellipse(w / 2, h / 2, k * w * .75, k * h * .85, 0, 0, TAU); g.clip();
+    g.drawImage(g.kept, (w - g.kept.width * s) / 2, (h - g.kept.height * s) / 2, g.kept.width * s, g.kept.height * s);
+    g.restore();
+  }
+  if (p < .3 || !g.kept) {
+    // jajko się trzęsie, a im bliżej końca, tym bardziej pęka
+    g.save(); g.translate(w / 2, h / 2); g.rotate(Math.sin(t * 16) * Math.min(.3, Math.max(.05, p)));
+    oval(g, '#fffaf0', 0, 0, 17 * u, 22 * u);
+    if (p > .3) {
+      g.strokeStyle = B; g.lineWidth = 1.2 * u; g.beginPath();
+      [[-17, 0], [-10, -5], [-4, 3], [3, -4], [9, 4], [17, -1]].slice(0, 2 + Math.round((p - .3) * 6)).forEach(([x, y], i) => g[i ? 'lineTo' : 'moveTo'](x * u, y * u));
+      g.stroke();
+    }
+    g.restore();
   } else if (k < 1) {
     g.strokeStyle = '#fffaf0'; g.lineWidth = 5 * u; g.beginPath(); g.ellipse(w / 2, h / 2, k * w * .75, k * h * .85, 0, 0, TAU); g.stroke();
   }

@@ -424,7 +424,7 @@ const GAMES = [
       sky();
       for (let i = 0; i < 12; i++) { oval(i * 44 + 20, 292, 26, 14 + (i % 3) * 5, '#5d9c3f'); }
       shadow(s.x + 28, s.y + 56, 20); bird(s.x, s.y - Math.max(0, 12 - s.hop) * 1.5, 56, { dir: s.dir, flap: s.hop < 14 });
-      rect(400, 8, 72, 22, '#fff8ecdd', 11); label('⏱ ' + Math.ceil(s.left / 60) + ' s', 436, 20, 13);
+      rect(400, 8, 72, 22, '#fff8ecdd', 11); label('Czas: ' + Math.ceil(s.left / 60) + ' s', 436, 20, 13);
     } },
   { name: 'Memory', help: 'Klikaj karty i szukaj par.',
     init: s => Object.assign(s, { cards: ['bird', 'egg', 'gold', 'corn', 'fox', 'heart', 'sun', 'cloud'].flatMap(c => [c, c]).map(c => [Math.random(), c]).sort((a, b) => a[0] - b[0]).map(([, c]) => ({ c, up: false, done: false, turn: 0 })), open: [], wait: 0 }),

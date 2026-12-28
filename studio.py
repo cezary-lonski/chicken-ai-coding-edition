@@ -227,6 +227,19 @@ def workflow(kind, text, exact):
         "8": node("SaveAudio", audio=["7", 0], filename_prefix="chicken"),
     }
 
+def revise(graph, kind, picture):
+    """Poprawka: generator startuje od poprzedniego obrazu, więc układ i postać zostają podobne."""
+    graph["4"] = node("VAEEncode", pixels=["10", 0], vae=["9", 0] if kind == "flux" else ["1", 2])
+    graph["10"] = node("LoadImage", image=picture)
+    # mniej niż 1.0 zostawia część starego obrazu; przy większej wartości zmiany są mocniejsze
+    graph["5"]["inputs"].update(denoise=0.7, steps=6 if kind == "flux" else 8)
+    return graph
+
+def to_input(picture):
+    folder = os.path.join(PORTABLE, "ComfyUI", "input")
+    os.makedirs(folder, exist_ok=True)
+    shutil.copy(os.path.join(OUT, picture), os.path.join(folder, picture))
+
 def listen(client):
     """Najprostszy klient WebSocket: komunikaty ComfyUI o postępie i podglądy."""
     sock = socket.create_connection(("127.0.0.1", 8188), timeout=1200)
@@ -308,7 +321,9 @@ def image_model(exact):
     order = ["flux", "turbo"] if exact else ["turbo", "flux"]
     return next((p for p in order if p in parts()), None)
 
-def generate(kind, prompt, exact):
+def generate(kind, prompt, exact, ready="", source=""):
+    """ready: gotowy opis po angielsku od modelu czatu; source: poprzedni obraz do poprawienia."""
+    source = os.path.basename(source)
     needed = {"obraz": image_model(exact), "muzyka": "music" in parts(), "3d": "3d" in parts() and "turbo" in parts()}
     if not needed[kind]:
         raise RuntimeError("Tego generatora jeszcze nie pobrano. Uruchom instalator i zaznacz go.")
@@ -316,19 +331,22 @@ def generate(kind, prompt, exact):
         live.update(stage="Czytam opis", value=0, max=0, preview="", source="")
         if kind == "3d":
             prompt += ", single object, centered, plain white background"
-        text = english(prompt, kind)
+            ready = ready and ready + ", single object, centered, plain white background"
+        text = ready or english(prompt, kind)
         live["stage"] = "Uruchamiam studio"
         start_comfy()
         try:
             if kind == "obraz":
-                return "media/" + run(workflow(needed[kind], text, exact), "Układam piksele")
+                graph = workflow(needed[kind], text, exact)
+                if source.endswith(".png") and os.path.isfile(os.path.join(OUT, source)):
+                    to_input(source)
+                    graph = revise(graph, needed[kind], source)
+                return "media/" + run(graph, "Układam piksele")
             if kind == "muzyka":
                 return "media/" + run(workflow("muzyka", text, exact), "Komponuję")
             picture = run(workflow("turbo", text, True), "Rysuję wzór dla bryły")
             live["source"] = "media/" + picture
-            folder = os.path.join(PORTABLE, "ComfyUI", "input")
-            os.makedirs(folder, exist_ok=True)
-            shutil.copy(os.path.join(OUT, picture), os.path.join(folder, picture))
+            to_input(picture)
             return "media/" + run(workflow("3d", picture, exact), "Lepię bryłę")
         finally:
             call(COMFY + "/free", {"unload_models": True, "free_memory": True})

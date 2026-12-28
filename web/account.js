@@ -71,7 +71,7 @@ function draw() {
   if (profile) $('#recover').hidden = true;
   $('#me').hidden = !profile;
   if (profile) {
-    $('#balance').textContent = `Portfel w aplikacji: ${profile.portfel} 🪙`;
+    $('#balance').textContent = `Portfel w aplikacji: ${profile.portfel} monet`;
     $('#until').textContent = p === 'free' ? 'Masz plan Free.' : `Plan ${p.toUpperCase()} do ${new Date(profile.plan_until).toLocaleDateString('pl')}`;
   }
 }
@@ -144,7 +144,7 @@ $('#transfer').onsubmit = async e => {
   const { kwota, od, darmowy } = check.data;
   if (!await ask(darmowy ? `Odebrać darmowe ${kwota} monetek?` : `Pobrać ${kwota} monetek z konta „${od}”?`, darmowy ? 'Odbierz' : 'Zapłać')) return;
   const paid = await db.rpc('przelew_w_aplikacji', { kod, platne: true });
-  say(paid.error ? paid.error.message : `Zapłacone: +${kwota} 🪙 w aplikacji`);
+  say(paid.error ? paid.error.message : `Zapłacone: +${kwota} monet w aplikacji`);
   if (!paid.error) $('#transfer-code').value = '';
   refresh();
 };
@@ -153,7 +153,7 @@ document.querySelectorAll('[data-plan]').forEach(b => b.onclick = async () => {
   const co = `${nowy[0].toUpperCase() + nowy.slice(1)} na ${period === 'miesiac' ? 'miesiąc' : 'tydzień'} za ${b.textContent}`;
   if (!db || !await ask(`Kupić ${co}?`, 'Kup')) return;
   const { error } = await db.rpc('kup_plan_na', { nowy, okres: period });
-  say(error ? error.message : 'Plan włączony! 🐔');
+  say(error ? error.message : 'Plan włączony!');
   refresh();
 });
 // po powrocie z przelewu odśwież saldo i plan

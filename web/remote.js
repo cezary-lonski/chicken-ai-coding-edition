@@ -3,7 +3,7 @@
 (() => {
 const btn = document.querySelector('#phone-btn');
 let on = localStorage.getItem('chicken-phone') === '1', running = false, recovered = false;
-const label = text => { btn.textContent = '📱 ' + text; };
+const label = text => { btn.textContent = text; };
 
 // pierwsza linia zlecenia z telefonu: ⟨czat|tryb|model⟩
 function parse(prompt) {
@@ -31,7 +31,19 @@ async function talk(job, messages, onText) {
 }
 
 // obraz, muzyka i 3D: generator na tym komputerze, plik przez prywatną chmurę konta
-async function generate(db, kind, prompt, report) {
+// podgląd dla telefonu: mały, żeby zmieścił się w polu zlecenia
+async function shrink(src) {
+  if (!src) return '';
+  const img = new Image();
+  img.src = src;
+  await img.decode();
+  const c = document.createElement('canvas');
+  c.width = c.height = 160;
+  c.getContext('2d').drawImage(img, 0, 0, 160, 160);
+  return c.toDataURL('image/jpeg', .7);
+}
+
+async function generate(db, kind, prompt, report, extra) {
   label('Generuję dla telefonu…');
   let done = false, p = 0;
   // postęp jedzie w polu answer jako [[POSTEP]]{...}; limit pola to 20000 znaków, więc za duży podgląd pomijamy
@@ -40,7 +52,7 @@ async function generate(db, kind, prompt, report) {
     report('[[POSTEP]]' + (state.length < 19000 ? state : JSON.stringify({ kind, stage, p })));
   };
   send('Zaczynam…');
-  const made = Studio.generate(kind, prompt).finally(() => done = true);
+  const made = Studio.generate(kind, prompt, extra).finally(() => done = true);
   made.catch(() => {});  // błąd łapie await niżej
   while (!done) {
     await new Promise(r => setTimeout(r, 1000));
@@ -48,7 +60,7 @@ async function generate(db, kind, prompt, report) {
       const s = await (await fetch('api/progress')).json();
       if (done || !s.stage) continue;
       p = Math.max(p, window.Live.part(s, kind));
-      send(s.stage, s.preview);
+      send(s.stage, await shrink(s.preview));
     } catch { /* podgląd to dodatek */ }
   }
   const path = await made, name = path.split('/').pop();
@@ -59,12 +71,22 @@ async function generate(db, kind, prompt, report) {
 }
 
 async function answer(db, job, history, onText, report) {
+  const last = job.mode === 'chat' ? lastMade(window.Chats.find(job.chat)?.messages) : null;
+  const create = async (kind, text, plan) => {
+    plan ||= await brief(text, kind, last);
+    job.made = plan.opis;
+    return generate(db, plan.kind, plan.prompt ? plan.opis : text, report, extras(plan, last));
+  };
   const direct = job.mode === 'chat' && intent(job.text);
-  if (direct) return generate(db, ...direct, report);
+  if (direct) return create(...direct);
+  if (last) {
+    const plan = await brief(job.text, null, last);
+    if (plan.akcja === 'zmiana') return create(plan.kind, job.text, plan);
+  }
   const text = await talk(job, [...history, { role: 'user', content: job.text }], onText);
   const order = job.mode === 'chat' && text.match(/\[\[GENERUJ:\s*(obraz|muzyka|3d)\]\]\s*([^\n]*)/i);
   if (!order) return text;
-  return generate(db, order[1].toLowerCase(), order[2].trim() || job.text, report);
+  return create(order[1].toLowerCase(), order[2].trim() || job.text);
 }
 
 async function tick() {
@@ -112,11 +134,11 @@ async function tick() {
       const live = text => { view.set(text); send(text); };
       const report = text => { view.set('Generuję…'); send(text); };
       result = { status: 'done', answer: (await answer(db, task, memory, live, report)).slice(0, 20000) };
-      view.done(result.answer);
+      view.done(result.answer, task.made);
       await window.Chats.sync();  // czat w chmurze, zanim telefon zobaczy „gotowe”
     } catch (e) {
       result = { status: 'error', answer: String(e.message).slice(0, 2000) };
-      view?.done('⚠️ ' + result.answer);
+      view?.done('Błąd: ' + result.answer);
     } finally {
       clearInterval(alive);
     }

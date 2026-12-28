@@ -12,6 +12,7 @@ function el(tag, cls, text) {
   return e;
 }
 function button(label, fn) { const b = el('button', '', label); b.onclick = fn; return b; }
+function icon(name, e) { e.dataset.ic = name; return e; }  // rysunek ikony jest w icons.css
 
 // tekst modelu trafia do strony wyłącznie przez textContent, nigdy jako HTML
 // born: pozycja słowa w tekście -> kiedy się pokazało (świeże słowa dostają animację)
@@ -28,7 +29,7 @@ function render(box, text, born) {
     if (born) { box.append(coding(code)); return; }  // w trakcie pisania kodu nie pokazujemy
     if (lang.toLowerCase() === 'html') { box.append(artifact(code)); return; }
     const wrap = el('div', 'code'), head = el('div');
-    head.append(el('span', '', lang), button('Kopiuj', () => navigator.clipboard.writeText(code)));
+    head.append(el('span', '', lang), icon('copy', button('Kopiuj', () => navigator.clipboard.writeText(code))));
     wrap.append(head, el('pre', '', code));
     box.append(wrap);
   });
@@ -132,11 +133,20 @@ function typer(box, reply, stop) {
   return () => { ended = true; return done; };
 }
 
+// zamiast „Myślę…” napis mówi, co model właśnie robi
+function doing(text) {
+  if (/(zadaj|wymy[sś]l|u[lł][oó][zż]|podaj|daj|opowiedz)(?!\p{L}).*(zagadk|[lł]amig[lł][oó]wk|rebus)/iu.test(text)) return 'Wymyślam zagadkę…';
+  if (/zagadk|[lł]amig[lł][oó]wk|rebus/i.test(text)) return 'Rozwiązuję zagadkę…';
+  if (/(?<!\p{L})(oblicz|policz|r[oó]wnani)|\d\s*[+*×÷^=]\s*\d/iu.test(text)) return 'Liczę…';
+  if (/(?<!\p{L})przet[lł]umacz/iu.test(text)) return 'Tłumaczę…';
+  return 'Myślę…';
+}
+
 // znika sam, gdy pierwsze słowo odpowiedzi zastąpi zawartość ramki
-function thinking() {
+function thinking(label = 'Myślę…') {
   const e = el('div', 'think'), time = el('small'), t0 = Date.now();
   turn++;
-  e.append(eggs(), el('span', 'shine', 'Myślę…'), time);
+  e.append(eggs(), el('span', 'shine', label), time);
   const timer = setInterval(() => {
     if (!e.isConnected) return clearInterval(timer);
     time.textContent = Math.round((Date.now() - t0) / 1000) + ' s';
@@ -172,11 +182,11 @@ function message(m) {
       if (isImage) out.alt = m.content; else if (is3d) { out.setAttribute('camera-controls', ''); out.setAttribute('auto-rotate', ''); } else out.controls = true;
       content.append(out);
       if (!isImage && !is3d) Live.wave(out);
-      if (is3d) { const a = el('a', '', '⬇ Pobierz model 3D (.glb)'); a.href = m.media; a.download = 'kurczak.glb'; content.append(a); }
+      if (is3d) { const a = icon('download', el('a', '', 'Pobierz model 3D (.glb)')); a.href = m.media; a.download = 'kurczak.glb'; content.append(a); }
     }
     showModels(content, m.models);
-    const foot = el('div', 'foot'), copy = button('⧉ Kopiuj', () => navigator.clipboard.writeText(m.content));
-    const again = button('↻ Jeszcze raz', () => retry(m));
+    const foot = el('div', 'foot'), copy = icon('copy', button('Kopiuj', () => navigator.clipboard.writeText(m.content)));
+    const again = icon('retry', button('Jeszcze raz', () => retry(m)));
     again.className = 'again';
     const img = el('img'); img.src = 'img/avatar_t.png'; img.alt = 'Chicken AI';
     foot.append(img, copy, again, el('span', 'meta', m.info || ''));
@@ -203,8 +213,8 @@ function hello() {
 }
 
 const CHIPS = {
-  chat: [['🖼 Obraz', 'narysuj '], ['♪ Muzyka', 'skomponuj '], ['⬡ Model 3D', 'wygeneruj 3d '], ['💡 Pomysł', 'Daj mi pomysł na ']],
-  code: [['🎮 Gra', 'Zrób w HTML grę, w której '], ['🌐 Strona', 'Zrób w HTML stronę o '], ['🐞 Popraw błąd', 'Popraw błąd w tym kodzie: '], ['📖 Wyjaśnij', 'Wyjaśnij ten kod: ']]
+  chat: [['image', 'Obraz', 'narysuj '], ['music', 'Muzyka', 'skomponuj '], ['cube', 'Model 3D', 'wygeneruj 3d '], ['bulb', 'Pomysł', 'Daj mi pomysł na ']],
+  code: [['game', 'Gra', 'Zrób w HTML grę, w której '], ['globe', 'Strona', 'Zrób w HTML stronę o '], ['bug', 'Popraw błąd', 'Popraw błąd w tym kodzie: '], ['book', 'Wyjaśnij', 'Wyjaśnij ten kod: ']]
 };
 
 function draw() {
@@ -219,7 +229,7 @@ function draw() {
     img.src = 'img/logo_t.png'; img.alt = ''; h.id = 'hello';
     w.append(img, h);
     $('#log').append(w);
-    $('#chips').replaceChildren(...CHIPS[mode].map(([label, start]) => button(label, () => { $('#input').value = start; $('#input').focus(); grow(); })));
+    $('#chips').replaceChildren(...CHIPS[mode].map(([ic, label, start]) => icon(ic, button(label, () => { $('#input').value = start; $('#input').focus(); grow(); }))));
   }
   $('#input').placeholder = current ? 'Odpowiedz…' : mode === 'code' ? 'Opisz, co zbudować…' : 'Jak mogę pomóc?';
   $('#title').textContent = current ? current.title : '';
@@ -260,11 +270,11 @@ function list() {
   const q = $('#search').value.toLowerCase();
   $('#chats').replaceChildren(...chats.filter(c => c.mode === mode && c.title.toLowerCase().includes(q)).map(c => {
     const d = el('div', c === current ? 'on' : '');
-    d.append(el('span', '', c.title), button('✕', async e => {
+    d.append(el('span', '', c.title), icon('close', button('', async e => {
       e.stopPropagation();
       if (busy || !await ask('Usunąć rozmowę „' + c.title + '”?', 'Usuń') || busy) return;
       chats = chats.filter(x => x !== c); if (current === c) current = null; save(); draw();
-    }));
+    })));
     d.onclick = () => { if (!busy) { current = c; closePanel(); draw(); } };
     return d;
   }));
@@ -334,8 +344,26 @@ async function follow(row, t) {
   }
 }
 
+// ostatni wygenerowany plik w rozmowie: do niego odnoszą się poprawki
+function lastMade(messages = []) {
+  const m = messages.slice(-6).reverse().find(m => m.media);
+  return m && { kind: m.kind, opis: m.ask || '', url: m.media };
+}
+
+// model czatu pisze zlecenie dla generatora (i widzi poprzedni obraz)
+async function brief(text, kind, last) {
+  try {
+    const r = await post('api/brief', { text, kind, last });
+    if (!r.error) return r;
+  } catch { /* bez modelu czatu generator dostaje tekst użytkownika */ }
+  return { akcja: kind ? 'nowy' : 'rozmowa', opis: text, kind };
+}
+
+const extras = (plan, last) => ({ english: plan.prompt, source: plan.akcja === 'zmiana' ? last?.url : '' });
+const HERE = { obraz: 'Oto twój obraz', muzyka: 'Oto twoja muzyka', '3d': 'Oto twój model 3D' };
+
 // ordered: zlecił to model czatu, więc wiadomość użytkownika już jest w rozmowie
-async function make(kind, prompt, ordered) {
+async function make(kind, prompt, ordered, plan) {
   if (busy) return;
   const text = (prompt || $('#input').value).trim();
   if (!text) return tell('Napisz w polu, co mam zrobić.');
@@ -343,21 +371,29 @@ async function make(kind, prompt, ordered) {
   const chat = current;
   if (!ordered) { chat.messages.push({ role: 'user', content: text }); $('#input').value = ''; }
   draw();
-  const body = message({ role: 'assistant', content: '' });
+  busy = new AbortController();
+  const last = lastMade(chat.messages);
+  if (!plan) {
+    const think = thinking('Czytam, co mam zrobić…');
+    $('#log').append(think);
+    plan = await brief(text, kind, last);
+    think.remove();
+  }
+  const body = message({ role: 'assistant', content: `Zaczynam generowanie: ${plan.opis}` });
+  body.querySelector('.foot').remove();
   const wait = el('div', 'wait');
-  wait.append(button('▶ Zagraj w minigrę', () => Gry.open()));
+  wait.append(icon('play', button('Zagraj w minigrę', () => Gry.open())));
   body.append(wait);
   const stopLive = Live.start(wait, kind);
-  busy = new AbortController();
-  const job = task(kind, { obraz: 'wygenerować obraz', muzyka: 'wygenerować muzykę', '3d': 'wygenerować model 3D' }[kind], text.slice(0, 40), 'run');
+  const job = task(kind, { obraz: 'wygenerować obraz', muzyka: 'wygenerować muzykę', '3d': 'wygenerować model 3D' }[kind], plan.opis.slice(0, 40), 'run');
   const row = cards([job]);
   body.append(row);
   follow(row, job);
-  const reply = { role: 'assistant', content: '', tasks: [job], ask: text, kind };
+  const reply = { role: 'assistant', content: '', tasks: [job], ask: plan.opis, kind };
   try {
-    reply.media = await Studio.generate(kind, text);
-    reply.content = { obraz: 'Gotowy obraz:', muzyka: 'Gotowa muzyka:', '3d': 'Gotowy model 3D:' }[kind];
-  } catch (e) { reply.content = '⚠️ ' + e.message; }
+    reply.media = await Studio.generate(kind, plan.prompt ? plan.opis : text, extras(plan, last));
+    reply.content = `${HERE[kind]}: ${plan.opis}\n\nChcesz coś zmienić, czy jest okej?`;
+  } catch (e) { reply.content = 'Błąd: ' + e.message; }
   job.state = reply.media ? 'done' : 'fail';
   stopLive();
   busy = null;
@@ -419,8 +455,8 @@ async function browse(text, url) {
     let r = {};
     if (builtIn) builtIn.postMessage('browser:' + url);
     else r = await post('api/browser', { url });
-    answer = r.error ? '⚠️ ' + r.error : `Otworzyłem ${url || 'przeglądarkę'} w ${where}.`;
-  } catch { answer = '⚠️ Nie udało się otworzyć przeglądarki.'; }
+    answer = r.error ? 'Błąd: ' + r.error : `Otworzyłem ${url || 'przeglądarkę'} w ${where}.`;
+  } catch { answer = 'Błąd: Nie udało się otworzyć przeglądarki.'; }
   chat.messages.push({ role: 'user', content: text }, { role: 'assistant', content: answer });
   $('#input').value = '';
   save(); draw();
@@ -457,7 +493,7 @@ async function makeModels(text, box, signal, reply) {
     job.state = 'run';
     row.draw();
     follow(row, job);
-    step.append(button('▶ Zagraj w minigrę', () => Gry.open()));
+    step.append(icon('play', button('Zagraj w minigrę', () => Gry.open())));
     box.replaceChildren(step);
     const stopLive = Live.start(step, m.kind);
     try { made.push({ name: m.name, url: await Studio.generate(m.kind, m.prompt) }); job.state = 'done'; }
@@ -513,7 +549,7 @@ renderer.setAnimationLoop(() => {
 let folder = '';
 function folderChanged(path) { folder = path; showFolder(); }
 const post = async (url, body, signal) => (await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal })).json();
-function showFolder() { $('#folder').textContent = '📁 ' + (folder ? folder.split(/[\\/]/).pop() : 'Wybierz folder'); $('#folder').title = folder || 'Folder, w którym pracuje agent'; }
+function showFolder() { $('#folder').textContent = (folder ? folder.split(/[\\/]/).pop() : 'Wybierz folder'); $('#folder').title = folder || 'Folder, w którym pracuje agent'; }
 async function chooseFolder() {
   const r = await post('api/folder', {});
   if (r.error) await tell(r.error);
@@ -541,7 +577,7 @@ async function agent(text) {
   busy = new AbortController();
   $('#send').textContent = '■';
   const history = chat.messages.map(({ role, content }) => ({ role, content }));
-  const paint = () => { box.replaceChildren(); showSteps(box, reply.steps); box.append(thinking()); $('#log').scrollTop = $('#log').scrollHeight; };
+  const paint = () => { box.replaceChildren(); showSteps(box, reply.steps); box.append(thinking(doing(text))); $('#log').scrollTop = $('#log').scrollHeight; };
   let tokens = 0, repeats = 0;
   const written = new Map();
   try {
@@ -569,13 +605,13 @@ async function agent(text) {
         result = t.error ? 'Błąd: ' + t.error : t.result;
         if (s.action === 'write' && !t.error) { written.set(s.path, s.content); result += ' Nie zapisuj tej samej treści ponownie: uruchom albo zakończ.'; }
       } else result = 'Użytkownik się nie zgodził. Nie ponawiaj tego kroku.';
-      const what = { list: '📂 Przegląda folder', read: '📄 Czyta ' + s.path, write: '✏️ Zapisuje ' + s.path, run: '▶ ' + s.command }[s.action] || s.action;
+      const what = { list: 'Przegląda folder', read: 'Czyta ' + s.path, write: 'Zapisuje ' + s.path, run: 'Uruchamia: ' + s.command }[s.action] || s.action;
       if (s.action !== 'list' && s.action !== 'read') window.chickenSync?.();
       reply.steps.push({ label: what + (allowed ? '' : ' (odrzucone)'), detail: result.slice(0, 3000) });
       history.push({ role: 'user', content: 'Wynik:\n' + result });
     }
   } catch (e) {
-    reply.content = e.name === 'AbortError' ? '(zatrzymano)' : '⚠️ ' + e.message;
+    reply.content = e.name === 'AbortError' ? '(zatrzymano)' : 'Błąd: ' + e.message;
   }
   busy = null;
   $('#send').textContent = '↑';
@@ -597,6 +633,20 @@ async function send() {
   if (made) return make(...made);
   const limit = window.Konto?.blocked();
   if (limit) { window.chickenSync?.(); return tell(limit + ' Poczekaj albo kup wyższy plan.'); }
+  // po wygenerowaniu „załóż mu skarpetkę” to poprawka, a „ok, dzięki” zwykła rozmowa
+  const previous = mode === 'chat' && lastMade(current?.messages);
+  if (previous) {
+    busy = new AbortController();
+    const think = thinking(previous.kind === 'obraz' ? 'Patrzę na obraz…' : 'Myślę…');
+    $('#log').append(think);
+    $('#log').scrollTop = $('#log').scrollHeight;
+    const plan = await brief(text, null, previous);
+    think.remove();
+    const stopped = busy.signal.aborted;
+    busy = null;
+    if (stopped) return;
+    if (plan.akcja === 'zmiana') return make(plan.kind, text, false, plan);
+  }
   if (mode === 'code') {
     if (!folder && !current && await ask('W trybie Code mogę działać jak agent: czytać i zmieniać pliki w wybranym folderze. Wybrać folder?', 'Wybierz')) await chooseFolder();
     if (folder) return agent(text);
@@ -608,7 +658,7 @@ async function send() {
   draw();
   const reply = { role: 'assistant', content: '', info: '' };
   const body = message(reply), box = body.children[0];
-  const think = thinking();
+  const think = thinking(doing(text));
   box.append(think);
   busy = new AbortController();
   $('#send').textContent = '■';
@@ -653,7 +703,7 @@ async function send() {
       }
     }
   } catch (e) {
-    reply.content += (reply.content ? '\n\n' : '') + (e.name === 'AbortError' ? '(zatrzymano)' : '⚠️ ' + e.message);
+    reply.content += (reply.content ? '\n\n' : '') + (e.name === 'AbortError' ? '(zatrzymano)' : 'Błąd: ' + e.message);
   }
   await flush();
   const order = use === 'chat' && !stop.aborted && reply.content === '' && raw.match(/\[\[GENERUJ:\s*(obraz|muzyka|3d)\]\]\s*([^\n]*)/i);

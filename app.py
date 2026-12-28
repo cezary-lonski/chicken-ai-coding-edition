@@ -34,6 +34,13 @@ def installed_models():
     with urllib.request.urlopen(OLLAMA + "/api/tags", timeout=5) as r:
         return [m["name"] for m in json.load(r)["models"]]
 
+def context(model, messages=()):
+    """Pamięć rozmowy. Przy 4096 model do czatu mieści się cały na karcie 8 GB (ok. 2,5x szybciej niż przy 8192);
+    ta sama wartość we wszystkich zapytaniach, bo każda zmiana to przeładowanie modelu (ok. 15 s)."""
+    if "coder" in model or sum(len(str(m.get("content", ""))) for m in messages) > 6000:
+        return 8192
+    return 4096
+
 def pick(mode, effort, coding=None):
     have = installed_models()
     if mode != "chat":
@@ -74,7 +81,7 @@ def title(text, model):
         model = pick("chat", "normalny")
     ask = ("Nadaj krótki tytuł rozmowie, która zaczyna się od poniższej wiadomości: 2 do 4 słów po polsku, "
            "jak nagłówek (np. „Platformówka o kurczaku”). Odpowiedz samym tytułem.\n\nWiadomość: " + text)
-    body = json.dumps({"model": model, "prompt": ask, "stream": False, "options": {"num_predict": 24, "temperature": 0.3}}).encode()
+    body = json.dumps({"model": model, "prompt": ask, "stream": False, "options": {"num_ctx": context(model), "num_predict": 24, "temperature": 0.3}}).encode()
     with urllib.request.urlopen(OLLAMA + "/api/generate", body, timeout=200) as r:
         lines = json.load(r)["response"].strip().splitlines()
     return lines[0].strip(' "\'„”*#.')[:40] if lines else ""
@@ -88,11 +95,61 @@ def assets(text, model):
            'Reply with JSON only: {"models": [{"name": "one Polish word", "prompt": "short description of this single object"}]}'
            '\n\nRequest: ' + text)
     body = json.dumps({"model": model, "prompt": ask, "stream": False, "format": "json",
-                       "options": {"num_predict": 250, "temperature": 0.2}}).encode()
+                       "options": {"num_ctx": context(model), "num_predict": 250, "temperature": 0.2}}).encode()
     with urllib.request.urlopen(OLLAMA + "/api/generate", body, timeout=300) as r:
         found = json.loads(json.load(r)["response"]).get("models", [])
     return [{"name": str(m["name"])[:30], "prompt": str(m.get("prompt") or m["name"])[:200]}
             for m in found if isinstance(m, dict) and m.get("name")][:3]
+
+def vision(model, ask, fields, images=()):
+    """Jedna odpowiedź modelu czatu w JSON o podanych polach."""
+    body = {"model": model, "prompt": ask, "images": list(images), "stream": False,
+            "format": {"type": "object", "required": list(fields), "properties": fields},
+            "options": {"num_ctx": context(model), "num_predict": 400, "temperature": 0}}
+    with urllib.request.urlopen(OLLAMA + "/api/generate", json.dumps(body).encode(), timeout=600) as r:
+        return json.loads(json.load(r)["response"])
+
+def brief(text, kind=None, last=None):
+    """Model czatu pisze zlecenie dla generatora: poprawia błędy, a przy poprawkach patrzy na poprzedni obraz.
+    kind podany = na pewno generujemy; bez kind najpierw rozstrzyga, czy to w ogóle poprawka."""
+    plain = {"akcja": "nowy" if kind else "rozmowa", "opis": text, "prompt": "", "kind": kind}
+    model = TALK["normalny"]  # jedyny nasz model, który widzi obrazy
+    if model not in installed_models():
+        return plain
+    change = False
+    if last:  # osobne, krótkie pytanie: mały model źle robi obie rzeczy naraz
+        ask = (f"Użytkownik dostał od asystenta {last['kind']}: „{last['opis']}”. Teraz pisze: „{text}”.\n"
+               "Do której grupy należy ta wiadomość?\n"
+               "poprawka: polecenie, żeby zmienić, dodać lub usunąć coś w tym, co dostał (np. „bez tła”, „daj mu okulary”)\n"
+               "nowe: prośba o coś innego niż to, co dostał (np. dostał psa, a teraz chce „narysuj rower”)\n"
+               "rozmowa: ocena, podziękowanie, zgoda, pytanie, prośba o tekst lub kod")
+        change = vision(model, ask, {"grupa": {"enum": ["poprawka", "nowe", "rozmowa"]}})["grupa"] == "poprawka"
+    if not change and not kind:
+        return plain
+    if change:
+        kind = kind or last["kind"]
+        seen = ""
+        path = os.path.join(studio.OUT, os.path.basename(last.get("url", "")))
+        if last["kind"] == "obraz" and os.path.isfile(path):  # najpierw niech obejrzy, co wyszło
+            with open(path, "rb") as f:
+                picture = base64.b64encode(f.read()).decode()
+            seen = vision(model, "Opisz po polsku w jednym zdaniu, co widać na obrazie.", {"widac": {"type": "string"}}, [picture])["widac"]
+        ask = ("Łączysz opis obrazka lub muzyki ze zmianą, o którą prosi użytkownik.\n"
+               "Przykład. Było: pies na plaży. Zmiana: „daj mu okólary”. "
+               'Wynik: {"opis": "pies w okularach na plaży", "prompt": "a dog wearing glasses on a beach"}\n'
+               "Przykład. Było: czerwony samochód w lesie. Zmiana: „teraz niech bedzie zima”. "
+               'Wynik: {"opis": "czerwony samochód w zimowym lesie", "prompt": "a red car in a snowy winter forest"}\n'
+               f"Teraz. Było: {last['opis']}." + (f" (Na obrazie widać: {seen})" if seen else "") + f" Zmiana: „{text}”. Wynik:")
+    else:
+        ask = ("Zamieniasz prośbę użytkownika na opis dla generatora: poprawiasz błędy, niczego nie dodajesz.\n"
+               "Przykład. Prośba: „narysój mi psa na plarzy”. "
+               'Wynik: {"opis": "pies na plaży", "prompt": "a dog on a beach"}\n'
+               "Przykład. Prośba: „skąponuj spokojną melodie na pianinie”. "
+               'Wynik: {"opis": "spokojna melodia na pianinie", "prompt": "calm, piano, slow melody"}\n'
+               f"Teraz. Prośba: „{text}”. Wynik:")
+    found = vision(model, ask, {"opis": {"type": "string"}, "prompt": {"type": "string"}})
+    return {"akcja": "zmiana" if change else "nowy", "opis": str(found["opis"]).strip().rstrip(".")[:400] or text,
+            "prompt": str(found["prompt"]).strip()[:500], "kind": kind}
 
 # --- agent w trybie Code: pracuje tylko w folderze wybranym w okienku systemowym
 FOLDER_FILE = os.path.join(os.path.dirname(WEB), "folder.txt")
@@ -427,6 +484,12 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.json({"models": assets(str(body["text"])[:600], model)})
             except Exception as e:
                 return self.json({"error": str(e)})
+        if self.path == "/api/brief":
+            try:
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                return self.json(brief(str(body["text"])[:600], body.get("kind"), body.get("last")))
+            except Exception as e:
+                return self.json({"error": str(e)})
         if self.path == "/api/browser":
             try:
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -443,7 +506,8 @@ class Handler(SimpleHTTPRequestHandler):
                 if body.get("kind") not in ("obraz", "muzyka", "3d"):
                     raise ValueError("Nieznany rodzaj")
                 unload()  # modele tekstowe zwalniają kartę dla generatora
-                return self.json({"url": studio.generate(body["kind"], str(body["prompt"])[:500], bool(body.get("exact")))})
+                return self.json({"url": studio.generate(body["kind"], str(body["prompt"])[:500], bool(body.get("exact")),
+                                                         str(body.get("english", ""))[:500], str(body.get("source", "")))})
             except Exception as e:
                 return self.json({"error": str(e)})
         if self.path != "/api/chat":
@@ -459,7 +523,7 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.emit({"text": "Brakuje modelu do tego zadania. Uruchom instalator ChickenAICoding-Setup.exe."})
             self.emit({"model": model})
             # limit długości, żeby rozmowa nie utknęła na niekończącej się wyliczance
-            options = {"num_ctx": 8192, "num_predict": 3000 if body.get("mode") == "chat" else -1,
+            options = {"num_ctx": context(model, body["messages"][-20:]), "num_predict": 3000 if body.get("mode") == "chat" else -1,
                        "repeat_penalty": 1.1, "repeat_last_n": 256}
             payload = {"model": model, "stream": True, "options": options,
                        "messages": [{"role": "system", "content": system}]

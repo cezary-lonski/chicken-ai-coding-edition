@@ -88,10 +88,10 @@ window.Chats = {
         reply.content = text || 'Piszę…';
         if (current === chat && Date.now() - drawnAt > 500) { drawnAt = Date.now(); show(); }
       },
-      done(text) {
+      done(text, made) {
         const file = text.match(/^\[\[PLIK:(obraz|muzyka|3d):([\w-]+\.\w+)\]\]$/);
         delete reply.live;
-        Object.assign(reply, file ? { content: 'Gotowe:', media: 'media/' + file[2], kind: file[1], ask: task.text } : { content: text });
+        Object.assign(reply, file ? { content: 'Gotowe:', media: 'media/' + file[2], kind: file[1], ask: made || task.text } : { content: text });
         save(); show();
       }
     };

@@ -40,7 +40,7 @@ async function push(p) {
   if (!p.cloud || !paid()) return;
   const table = () => window.Konto.db().from('cloud_projects');
   let row = await cloudRow(p);
-  if (newer(row, p)) return say('⚠️ „' + p.name + '”: w chmurze jest nowsza wersja. Otwórz Projekty i ją pobierz.');
+  if (newer(row, p)) return say('Uwaga: „' + p.name + '”: w chmurze jest nowsza wersja. Otwórz Projekty i ją pobierz.');
   const { files, skipped } = await call('api/sync', { id: p.id, action: 'scan' });
   const old = new Map((row?.files || []).map(f => [f.path, f.hash]));
   const changed = files.filter(f => old.get(f.path) !== f.hash);
@@ -54,7 +54,7 @@ async function push(p) {
     await call('api/projects', { id: p.id, action: 'meta', cloudId: row.id });
   }
   const dir = `${window.Konto.uid()}/projects/${p.cloudId}/`;
-  say('☁ Zapisuję „' + p.name + '” w chmurze…');
+  say('Zapisuję „' + p.name + '” w chmurze…');
   for (const f of changed) {
     const { data } = await call('api/sync', { id: p.id, action: 'read', path: f.path });
     check(await store().upload(dir + f.key, toBlob(data), { upsert: true, contentType: 'application/octet-stream' }));
@@ -63,7 +63,7 @@ async function push(p) {
   const saved = check(await table().update({ files, updated_at: new Date().toISOString() }).eq('id', p.cloudId).select('updated_at').single());
   p.synced = saved.updated_at;
   await call('api/projects', { id: p.id, action: 'meta', synced: saved.updated_at });
-  say(`☁ „${p.name}” zapisany w chmurze o ${new Date().toLocaleTimeString('pl')}` + (skipped.length ? ` · pominięte (hasła, klucze lub za duże): ${skipped.length}` : ''));
+  say(`„${p.name}” zapisany w chmurze o ${new Date().toLocaleTimeString('pl')}` + (skipped.length ? ` · pominięte (hasła, klucze lub za duże): ${skipped.length}` : ''));
 }
 
 async function pull(p) {
@@ -71,13 +71,13 @@ async function pull(p) {
   if (!row) throw new Error('tego projektu nie ma już w chmurze');
   const dir = `${window.Konto.uid()}/projects/${p.cloudId}/`;
   for (const [i, f] of row.files.entries()) {
-    say(`☁ Pobieram ${i + 1} z ${row.files.length}: ${f.path}`);
+    say(`Pobieram ${i + 1} z ${row.files.length}: ${f.path}`);
     const blob = check(await store().download(dir + f.key));
     await call('api/sync', { id: p.id, action: 'write', path: f.path, data: await toBase64(blob) });
   }
   p.synced = row.updated_at;
   await call('api/projects', { id: p.id, action: 'meta', synced: row.updated_at });
-  say(`☁ Pobrane: ${row.files.length} plików. Nadpisane wersje są w folderze .chicken-backup.`);
+  say(`Pobrane: ${row.files.length} plików. Nadpisane wersje są w folderze .chicken-backup.`);
 }
 
 // zalogowane konto z planem trzyma zdjęcia, modele i muzykę także w chmurze
@@ -87,7 +87,7 @@ async function backupLibrary(files, cloud, progress = () => {}) {
     if (cloud.some(c => c.name === f.name) || f.size > 20971520) continue;
     const i = await info();
     if (!i || i.used + f.size > i.quota) continue;
-    progress('☁ Wysyłam do chmury: ' + f.name);
+    progress('Wysyłam do chmury: ' + f.name);
     const blob = await (await fetch('media/' + f.name)).blob();
     if (!(await store().upload(dir + '/' + f.name, blob, { contentType: 'application/octet-stream' })).error) cloud.push({ name: f.name });
   }
@@ -111,7 +111,7 @@ window.chickenSync = () => queue = queue.then(async () => {
   const p = projects.find(x => x.folder === folder && x.cloud);
   if (p) await push(p);
 }).catch(e => {
-  say('⚠️ Kopia w chmurze: ' + e.message);
+  say('Uwaga, kopia w chmurze: ' + e.message);
   if (warned !== e.message) { warned = e.message; tell('Nie zapisałem kopii w chmurze: ' + e.message); }
 });
 setInterval(() => window.chickenSync(), 60000);
@@ -137,7 +137,7 @@ async function download(row) {
 const guard = fn => async () => { try { await fn(); } catch (e) { tell('Nie udało się: ' + e.message); } };
 
 async function showProjects() {
-  const head = el('div', 'page-head'), add = button('＋ Nowy projekt', newProject), note = el('small', '', 'Ładuję…');
+  const head = el('div', 'page-head'), add = icon('plus', button('Nowy projekt', newProject)), note = el('small', '', 'Ładuję…');
   add.className = 'primary';
   head.append(note, add);
   const grid = el('div', 'grid'), state = el('small', '', status);
@@ -150,13 +150,13 @@ async function showProjects() {
   for (const p of projects) {
     const card = el('div', 'card'), row = el('div');
     row.append(button('Otwórz', guard(() => use(p))),
-      p.cloud ? button('☁ Zapisz teraz', guard(async () => { warned = ''; await push(p); await showProjects(); }))
-        : button('☁ Włącz kopię', guard(async () => {
+      p.cloud ? icon('cloud', button('Zapisz teraz', guard(async () => { warned = ''; await push(p); await showProjects(); })))
+        : icon('cloud', button('Włącz kopię', guard(async () => {
           if (!paid()) return tell('Kopie w chmurze są od planu Pro.');
           p.cloud = true; await call('api/projects', { id: p.id, action: 'meta', cloud: true }); await push(p); await showProjects();
-        })),
+        }))),
       button('Usuń z listy', guard(async () => { if (await ask(`Usunąć „${p.name}” z listy? Pliki na dysku i kopia w chmurze zostają.`, 'Usuń')) { await call('api/projects', { id: p.id, action: 'forget' }); await showProjects(); } })));
-    card.append(el('b', '', (p.cloud ? '☁ ' : '🗂 ') + p.name), el('small', '', p.folder), el('small', '', p.repo || ''), row);
+    card.append(icon(p.cloud ? 'cloud' : 'projects', el('b', '', p.name)), el('small', '', p.folder), el('small', '', p.repo || ''), row);
     grid.append(card);
   }
   for (const r of rows) {
@@ -170,7 +170,7 @@ async function showProjects() {
       for (const p of projects.filter(p => p.cloudId === r.id)) await call('api/projects', { id: p.id, action: 'meta', cloud: false, cloudId: '', synced: '' });
       await showProjects();
     })));
-    card.append(el('b', '', '☁ ' + r.name), el('small', '', `W chmurze: ${r.files.length} plików, ${size(r.files.reduce((s, f) => s + f.size, 0))}` + (here ? ' · jest też tutaj' : ' · nie ma go na tym komputerze')), row);
+    card.append(icon('cloud', el('b', '', r.name)), el('small', '', `W chmurze: ${r.files.length} plików, ${size(r.files.reduce((s, f) => s + f.size, 0))}` + (here ? ' · jest też tutaj' : ' · nie ma go na tym komputerze')), row);
     grid.append(card);
   }
   if (!grid.children.length) grid.append(el('small', '', 'Nie masz jeszcze projektów.'));
@@ -204,7 +204,7 @@ function preview(i) {
   const view = el(is3d ? 'model-viewer' : isImage ? 'img' : 'audio');
   view.setAttribute('src', url);
   if (is3d) { view.setAttribute('camera-controls', ''); view.setAttribute('auto-rotate', ''); } else if (!isImage) { view.controls = true; view.autoplay = true; }
-  const get = el('a', '', '⬇ Pobierz'); get.href = url; get.download = f.name;
+  const get = icon('download', el('a', '', 'Pobierz')); get.href = url; get.download = f.name;
   const bar = el('div');
   if (shown.length > 1) bar.append(button('‹ Poprzedni', () => preview(at - 1)), button('Następny ›', () => preview(at + 1)));
   bar.append(el('small', '', new Date(f.time * 1000).toLocaleString('pl') + ' · ' + size(f.size)), get);
@@ -242,7 +242,7 @@ async function showLibrary() {
     if (!KINDS[kind][1].test(f.name)) continue;
     const card = el('div', 'card'), url = 'media/' + f.name, here = local.has(f.name);
     if (!here) {
-      card.append(el('b', '', '☁ ' + f.name), button('Pobierz z chmury', guard(async () => {
+      card.append(icon('cloud', el('b', '', f.name)), button('Pobierz z chmury', guard(async () => {
         const blob = check(await store().download(dir + '/' + f.name));
         await call('api/library', { name: f.name, data: await toBase64(blob) });
         await showLibrary();
@@ -252,10 +252,10 @@ async function showLibrary() {
       const view = el(is3d ? 'model-viewer' : isImage ? 'img' : 'audio');
       view.setAttribute('src', url);
       if (is3d) { view.setAttribute('camera-controls', ''); view.setAttribute('auto-rotate', ''); } else if (isImage) view.loading = 'lazy'; else view.controls = true;
-      const get = el('a', '', '⬇ Pobierz'); get.href = url; get.download = f.name;
+      const get = icon('download', el('a', '', 'Pobierz')); get.href = url; get.download = f.name;
       const i = shown.indexOf(f);
       if (is3d || isImage) opens(view, i);
-      card.append(view, ...(is3d || isImage ? [] : [button('⤢ Powiększ', () => preview(i))]), el('small', '', new Date(f.time * 1000).toLocaleString('pl') + ' · ' + size(f.size) + (cloud.some(c => c.name === f.name) ? ' · ☁' : '')), get);
+      card.append(view, ...(is3d || isImage ? [] : [icon('expand', button('Powiększ', () => preview(i)))]), el('small', '', new Date(f.time * 1000).toLocaleString('pl') + ' · ' + size(f.size) + (cloud.some(c => c.name === f.name) ? ' · w chmurze' : '')), get);
     }
     grid.append(card);
   }

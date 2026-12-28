@@ -1,14 +1,14 @@
 <!DOCTYPE html>
 <html lang="pl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Chicken AI Programming</title><link rel="icon" href="img/chicken.ico"><link rel="stylesheet" href="style.css"></head>
+<title>Chicken AI Programming</title><link rel="icon" href="img/chicken.ico"><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="icons.css"></head>
 <body>
 <aside id="side">
-  <div class="brand"><img src="img/logo_t.png" alt=""><b>Chicken AI</b><button class="icon" data-toggle-side title="Zwiń panel">⇤</button></div>
+  <div class="brand"><img src="img/logo_t.png" alt=""><b>Chicken AI</b><button class="icon" data-toggle-side title="Zwiń panel" data-ic="sidebar"></button></div>
   <div class="modes"><button data-mode="chat">Chat</button><button data-mode="code">Code</button></div>
-  <button id="new"><i>＋</i>Nowy chat</button>
-  <button id="search-btn">🔍 Szukaj</button>
-  <button id="projects-btn">🗂 Projekty</button>
-  <button id="library-btn">📚 Biblioteka</button>
+  <button id="new"><i data-ic="plus"></i>Nowy chat</button>
+  <button id="search-btn" data-ic="search">Szukaj</button>
+  <button id="projects-btn" data-ic="projects">Projekty</button>
+  <button id="library-btn" data-ic="library">Biblioteka</button>
   <input id="search" placeholder="Szukaj chatów" hidden>
   <small class="label">Ostatnie</small>
   <nav id="chats"></nav>
@@ -17,13 +17,13 @@
     <details class="menu" id="me-menu"><summary><i id="initial">G</i><span id="who">Gość</span><b>⌃</b></summary>
       <div>
         <small id="menu-name">Nie zalogowano</small>
-        <button id="settings-btn">⚙ <span>Ustawienia</span><small>Ctrl+,</small></button>
-        <button id="usage-btn">◔ <span>Użycie</span><small id="menu-usage"></small></button>
-        <button id="help-btn">❔ <span>Pomoc</span></button>
+        <button id="settings-btn" data-ic="settings"><span>Ustawienia</span><small>Ctrl+,</small></button>
+        <button id="usage-btn" data-ic="usage"><span>Użycie</span><small id="menu-usage"></small></button>
+        <button id="help-btn" data-ic="help"><span>Pomoc</span></button>
         <hr>
-        <button id="upgrade-btn">⬆ <span>Ulepsz plan</span></button>
-        <button id="account-btn">👤 <span>Chicken Account</span></button>
-        <button id="signout-btn" hidden>↪ <span>Wyloguj</span></button>
+        <button id="upgrade-btn" data-ic="upgrade"><span>Ulepsz plan</span></button>
+        <button id="account-btn" data-ic="user"><span>Chicken Account</span></button>
+        <button id="signout-btn" data-ic="logout" hidden><span>Wyloguj</span></button>
       </div>
     </details>
     <details class="menu right" id="use-menu"><summary title="Użycie"><i id="use-ring"></i></summary>
@@ -37,21 +37,21 @@
   </div>
 </aside>
 <main>
-  <header><button id="menu" class="icon" title="Pokaż lub ukryj panel">☰</button><span id="title"></span><button id="browser-btn" title="Wbudowana przeglądarka (od planu Max)">🌐 Przeglądarka</button></header>
+  <header><button id="menu" class="icon" title="Pokaż lub ukryj panel" data-ic="menu"></button><span id="title"></span><button id="browser-btn" title="Wbudowana przeglądarka (od planu Max)" data-ic="globe">Przeglądarka</button></header>
   <section id="log"></section>
   <section id="page" hidden></section>
   <footer>
     <div class="box">
       <textarea id="input" rows="1"></textarea>
       <div class="bar">
-        <details class="menu" id="plus"><summary class="icon" title="Dodaj">＋</summary>
+        <details class="menu" id="plus"><summary class="icon" title="Dodaj" data-ic="plus"></summary>
           <div>
-            <button id="make-image" title="Z opisu w polu">🖼 Utwórz obraz</button>
-            <button id="make-music" title="Z opisu w polu">♪ Utwórz muzykę</button>
-            <button id="make-3d" title="Z opisu w polu">⬡ Utwórz model 3D</button>
+            <button id="make-image" title="Z opisu w polu" data-ic="image">Utwórz obraz</button>
+            <button id="make-music" title="Z opisu w polu" data-ic="music">Utwórz muzykę</button>
+            <button id="make-3d" title="Z opisu w polu" data-ic="cube">Utwórz model 3D</button>
           </div>
         </details>
-        <button id="folder">📁 Wybierz folder</button>
+        <button id="folder" data-ic="folder">Wybierz folder</button>
         <span id="model"></span>
         <details class="menu right" id="picker"><summary></summary>
           <div>
@@ -74,10 +74,10 @@
 </main>
 <aside id="panel" hidden>
   <header><b id="panel-title"></b><span class="seg"><button id="tab-view">Podgląd</button><button id="tab-code">Kod</button></span>
-    <button id="panel-copy">Kopiuj</button><a id="panel-get" download="chicken.html">Pobierz</a><button id="close" class="icon" title="Zamknij">✕</button></header>
+    <button id="panel-copy">Kopiuj</button><a id="panel-get" download="chicken.html">Pobierz</a><button id="close" class="icon" title="Zamknij" data-ic="close"></button></header>
   <iframe sandbox="allow-scripts" title="Podgląd"></iframe><pre></pre>
 </aside>
-<dialog id="preview"><button id="preview-close" title="Zamknij">✕</button><div id="preview-body"></div></dialog>
+<dialog id="preview"><button id="preview-close" title="Zamknij" data-ic="close"></button><div id="preview-body"></div></dialog>
 <dialog id="project" class="small">
   <h2>Nowy projekt</h2>
   <form id="project-form">
@@ -91,19 +91,19 @@
   <button id="project-close">Anuluj</button>
 </dialog>
 <dialog id="settings" class="small">
-  <h2>⚙ Ustawienia</h2>
+  <h2 data-ic="settings">Ustawienia</h2>
   <h3>Użycie <small id="plan-name"></small></h3>
   <div class="usage" data-use="3h"><div><b>Bieżąca sesja</b><span></span></div><progress max="100"></progress><small></small></div>
   <div class="usage" data-use="week"><div><b>Limit tygodniowy</b><span></span></div><progress max="100"></progress><small></small></div>
   <small id="total"></small>
   <h3>Dodatki</h3>
-  <button id="studio-btn">🎨 Studio</button>
-  <button id="games-btn">🎮 Minigry</button>
-  <button id="phone-btn" title="Zlecenia z telefonu (plan Ultra)">📱 Telefon: wył.</button>
+  <button id="studio-btn" data-ic="studio">Studio</button>
+  <button id="games-btn" data-ic="game">Minigry</button>
+  <button id="phone-btn" title="Zlecenia z telefonu (plan Ultra)" data-ic="phone">Telefon: wył.</button>
   <button id="settings-close">Zamknij</button>
 </dialog>
 <dialog id="account" class="small">
-  <button id="account-close">✕ Zamknij</button><h2>🐔 Chicken Account</h2>
+  <button id="account-close" data-ic="close">Zamknij</button><h2 data-ic="user">Chicken Account</h2>
   <form id="login-form">
     <input id="login" placeholder="login" autocomplete="username" required pattern="[a-z0-9_]{3,20}">
     <input id="pass" type="password" placeholder="hasło (min. 8 znaków)" autocomplete="current-password" required minlength="8">
@@ -126,21 +126,21 @@
     <p><a href="https://kurczak.lonski.pl/przelew/" target="_blank" rel="noopener">Skąd wziąć kod? Zrób przelew na stronie</a></p>
     <div class="prices">
       <span></span><small>tydzień</small><small>miesiąc</small>
-      <b>Pro</b><button data-plan="pro" data-period="tydzien">500 🪙</button><button data-plan="pro" data-period="miesiac">1000 🪙</button>
-      <b>Max</b><button data-plan="max" data-period="tydzien">1500 🪙</button><button data-plan="max" data-period="miesiac">5000 🪙</button>
-      <b>Ultra</b><button data-plan="ultra" data-period="tydzien">3000 🪙</button><button data-plan="ultra" data-period="miesiac">10000 🪙</button>
+      <b>Pro</b><button data-plan="pro" data-period="tydzien" data-ic="coin">500</button><button data-plan="pro" data-period="miesiac" data-ic="coin">1000</button>
+      <b>Max</b><button data-plan="max" data-period="tydzien" data-ic="coin">1500</button><button data-plan="max" data-period="miesiac" data-ic="coin">5000</button>
+      <b>Ultra</b><button data-plan="ultra" data-period="tydzien" data-ic="coin">3000</button><button data-plan="ultra" data-period="miesiac" data-ic="coin">10000</button>
     </div>
     <button id="rescue">Nowy kod ratunkowy</button> <button id="logout">Wyloguj</button>
   </div>
   <p id="account-msg" role="status"></p>
 </dialog>
 <dialog id="games" class="small">
-  <div><button id="games-close">✕</button> Gra <select id="game"></select> Tempo <select id="speed"><option value="0.7">wolne</option><option value="1">normalne</option><option value="1.35">szybkie</option></select></div>
+  <div><button id="games-close" title="Zamknij" data-ic="close"></button> Gra <select id="game"></select> Tempo <select id="speed"><option value="0.7">wolne</option><option value="1">normalne</option><option value="1.35">szybkie</option></select></div>
   <canvas id="canvas" width="480" height="320" tabindex="0"></canvas>
   <small id="game-help"></small>
 </dialog>
 <dialog id="studio" class="small">
-  <h2>🎨 Studio AI</h2>
+  <h2 data-ic="studio">Studio AI</h2>
   <p><b>Żeby Chicken AI Coding działało w całości, zainstaluj Studio AI</b> (tu: szybkie obrazy i muzyka; dokładne obrazy i 3D zaznaczysz w instalatorze).</p>
   <p>Do pobrania <b>16,6 GB</b>, na dysku potrzeba około 28 GB.<br>Czas zależy od internetu: przy 300 Mb/s ok. 8 min, przy 100 Mb/s ok. 25 min, przy 20 Mb/s ok. 2 godz.</p>
   <small>Pobierane z github.com, huggingface.co i 7-zip.org. Model obrazów SDXL Turbo ma licencję Stability AI (użycie komercyjne z ograniczeniami).</small>
