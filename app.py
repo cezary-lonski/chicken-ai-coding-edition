@@ -1,5 +1,5 @@
 """Chicken AI Coding Edition - lokalny serwer (tylko biblioteka standardowa) + okno aplikacji."""
-import json, os, re, subprocess, sys, threading, urllib.request, webbrowser
+import base64, hashlib, json, os, re, subprocess, sys, threading, urllib.request, webbrowser
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -174,6 +174,129 @@ def agent_step(messages, model):
         d = json.load(r)
     return {"step": json.loads(d["message"]["content"]), "tokens": d.get("prompt_eval_count", 0) + d.get("eval_count", 0)}
 
+# --- projekty i biblioteka (kopie do chmury wysyła okno aplikacji, serwer czyta i zapisuje pliki)
+PROJECTS_FILE = os.path.join(os.path.dirname(WEB), "projects.json")
+SKIP_DIRS = {".git", "node_modules", "__pycache__", ".chicken-backup", "venv", ".venv"}
+# hasła i klucze nigdy nie trafiają do chmury
+SECRET = re.compile(r"(^\.env|\.(pem|key|pfx|p12|keystore)$|^id_(rsa|ed25519)|credential|secret)", re.I)
+MEDIA = re.compile(r"[\w-]+\.(png|jpg|flac|mp3|wav|glb)")
+
+def projects():
+    try:
+        with open(PROJECTS_FILE, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return []
+
+def save_projects(items):
+    with open(PROJECTS_FILE, "w", encoding="utf-8") as f:
+        json.dump(items, f, ensure_ascii=False)
+
+def use_folder(path):
+    with open(FOLDER_FILE, "w", encoding="utf-8") as f:
+        f.write(path)
+
+def project(body):
+    items, action = projects(), body.get("action")
+    if action == "create":
+        name, repo = str(body.get("name", "")).strip()[:60], str(body.get("repo", "")).strip()[:200]
+        if not name:
+            raise ValueError("Podaj nazwę projektu")
+        if repo and not re.fullmatch(r"https://[\w.-]+/[\w./-]+", repo):
+            raise ValueError("Repozytorium podaj jako adres https://…")
+        previous = folder()
+        path = choose_folder()
+        if not path or (path == previous and not body.get("same") and any(p["folder"] == path for p in items)):
+            raise ValueError("Nie wybrano nowego folderu")
+        if repo and not os.listdir(path):
+            r = subprocess.run(["git", "clone", "--", repo, path], capture_output=True, encoding="utf-8",
+                               errors="replace", timeout=600, creationflags=subprocess.CREATE_NO_WINDOW,
+                               env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+            if r.returncode:
+                raise ValueError("Nie udało się pobrać repozytorium: " + r.stderr[-300:])
+        item = {"id": os.urandom(6).hex(), "name": name, "folder": path, "repo": repo,
+                "cloud": bool(body.get("cloud")), "cloudId": str(body.get("cloudId") or ""), "synced": ""}
+        save_projects([item] + [p for p in items if p["folder"] != path])
+        return item
+    item = next((p for p in items if p["id"] == body.get("id")), None)
+    if not item:
+        raise ValueError("Nie ma takiego projektu")
+    if action == "open":
+        if not os.path.isdir(item["folder"]):
+            raise ValueError("Folder projektu zniknął: " + item["folder"])
+        use_folder(item["folder"])
+    elif action == "forget":  # znika z listy, pliki zostają
+        items.remove(item)
+    elif action == "meta":
+        for key in ("cloud", "cloudId", "synced"):
+            if key in body:
+                item[key] = body[key]
+    save_projects(items)
+    return item
+
+def sync(body):
+    item = next((p for p in projects() if p["id"] == body.get("id")), None)
+    if not item or not os.path.isdir(item["folder"]):
+        raise ValueError("Nie ma folderu tego projektu")
+    root, action = item["folder"], body.get("action")
+    if action == "scan":
+        files, skipped = [], []
+        for base, dirs, names in os.walk(root):
+            dirs[:] = [d for d in dirs if d not in SKIP_DIRS]
+            for n in names:
+                full = os.path.join(base, n)
+                path = os.path.relpath(full, root).replace("\\", "/")
+                if SECRET.search(n) or os.path.getsize(full) > 20 * 1024 * 1024 or len(files) >= 300:
+                    skipped.append(path)
+                    continue
+                with open(full, "rb") as f:
+                    data = f.read()
+                files.append({"path": path, "size": len(data), "hash": hashlib.sha1(data).hexdigest(),
+                              "key": hashlib.sha1(path.encode()).hexdigest()})
+        return {"files": files, "skipped": skipped[:20]}
+    full = inside(root, str(body.get("path", "")))
+    parts = os.path.relpath(full, os.path.realpath(root)).split(os.sep)
+    if SECRET.search(parts[-1]) or any(p in SKIP_DIRS for p in parts):
+        raise ValueError("Tego pliku nie synchronizuję")
+    if action == "read":
+        with open(full, "rb") as f:
+            return {"data": base64.b64encode(f.read()).decode()}
+    if action == "write":
+        data = base64.b64decode(body["data"])
+        if os.path.isfile(full):
+            with open(full, "rb") as f:
+                old = f.read()
+            if old != data:  # nadpisywany plik zostaje w kopii zapasowej
+                spare = os.path.join(root, ".chicken-backup", *parts)
+                os.makedirs(os.path.dirname(spare), exist_ok=True)
+                with open(spare, "wb") as f:
+                    f.write(old)
+        os.makedirs(os.path.dirname(full), exist_ok=True)
+        with open(full, "wb") as f:
+            f.write(data)
+        return {}
+    raise ValueError("Nieznana akcja")
+
+def library():
+    try:
+        names = [n for n in os.listdir(studio.OUT) if MEDIA.fullmatch(n)]
+    except OSError:
+        return []
+    out = [{"name": n, "size": os.path.getsize(os.path.join(studio.OUT, n)),
+            "time": os.path.getmtime(os.path.join(studio.OUT, n))} for n in names]
+    return sorted(out, key=lambda f: -f["time"])
+
+def library_add(body):
+    name = str(body.get("name", ""))
+    if not MEDIA.fullmatch(name):
+        raise ValueError("Zła nazwa pliku")
+    os.makedirs(studio.OUT, exist_ok=True)
+    target = os.path.join(studio.OUT, name)
+    if not os.path.exists(target):
+        with open(target, "wb") as f:
+            f.write(base64.b64decode(body["data"]))
+    return {}
+
 class Handler(SimpleHTTPRequestHandler):
     def __init__(self, *a, **k):
         super().__init__(*a, directory=WEB, **k)
@@ -198,6 +321,10 @@ class Handler(SimpleHTTPRequestHandler):
             return
         if self.path == "/api/folder":
             return self.json({"folder": folder()})
+        if self.path == "/api/projects":
+            return self.json({"projects": projects(), "folder": folder()})
+        if self.path == "/api/library":
+            return self.json({"files": library()})
         if self.path == "/api/studio":
             return self.json(studio.status())
         if self.path == "/api/coder":
@@ -257,6 +384,12 @@ class Handler(SimpleHTTPRequestHandler):
             try:
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 return self.json({"title": title(str(body["text"])[:600], body.get("model"))})
+            except Exception as e:
+                return self.json({"error": str(e)})
+        if self.path in ("/api/projects", "/api/sync", "/api/library"):
+            try:
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                return self.json({"/api/projects": project, "/api/sync": sync, "/api/library": library_add}[self.path](body))
             except Exception as e:
                 return self.json({"error": str(e)})
         if self.path in ("/api/folder", "/api/agent/step", "/api/agent/tool"):

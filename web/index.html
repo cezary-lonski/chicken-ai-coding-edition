@@ -5,11 +5,15 @@
 <aside id="side">
   <div class="brand"><img src="img/logo_t.png" alt=""><b>Chicken AI</b><button class="icon" data-toggle-side title="Zwiń panel">⇤</button></div>
   <div class="modes"><button data-mode="chat">Chat</button><button data-mode="code">Code</button></div>
-  <button id="new"><i>＋</i>Nowa rozmowa</button>
-  <input id="search" placeholder="Szukaj rozmów">
+  <button id="new"><i>＋</i>Nowy chat</button>
+  <button id="search-btn">🔍 Szukaj</button>
+  <button id="projects-btn">🗂 Projekty</button>
+  <button id="library-btn">📚 Biblioteka</button>
+  <input id="search" placeholder="Szukaj chatów" hidden>
   <small class="label">Ostatnie</small>
   <nav id="chats"></nav>
   <div class="plan">
+    <div class="me-row">
     <details class="menu" id="me-menu"><summary><i id="initial">G</i><span id="who">Gość</span><b>⌃</b></summary>
       <div>
         <small id="menu-name">Nie zalogowano</small>
@@ -22,11 +26,20 @@
         <button id="signout-btn" hidden>↪ <span>Wyloguj</span></button>
       </div>
     </details>
+    <details class="menu right" id="use-menu"><summary title="Użycie"><i id="use-ring"></i></summary>
+      <div>
+        <b>Użycie</b>
+        <div class="usage" data-use="3h"><div><b>Bieżąca sesja</b><span></span></div><progress max="100"></progress><small></small></div>
+        <div class="usage" data-use="week"><div><b>Limit tygodniowy</b><span></span></div><progress max="100"></progress><small></small></div>
+      </div>
+    </details>
+    </div>
   </div>
 </aside>
 <main>
   <header><button id="menu" class="icon" title="Pokaż lub ukryj panel">☰</button><span id="title"></span><button id="browser-btn" title="Wbudowana przeglądarka (od planu Max)">🌐 Przeglądarka</button></header>
   <section id="log"></section>
+  <section id="page" hidden></section>
   <footer>
     <div class="box">
       <textarea id="input" rows="1"></textarea>
@@ -64,11 +77,23 @@
     <button id="panel-copy">Kopiuj</button><a id="panel-get" download="chicken.html">Pobierz</a><button id="close" class="icon" title="Zamknij">✕</button></header>
   <iframe sandbox="allow-scripts" title="Podgląd"></iframe><pre></pre>
 </aside>
+<dialog id="project" class="small">
+  <h2>Nowy projekt</h2>
+  <form id="project-form">
+    <input id="project-name" placeholder="nazwa projektu" maxlength="60" required>
+    <input id="project-repo" placeholder="repozytorium https://… (niekoniecznie)" maxlength="200">
+    <label><input type="radio" name="where" value="local" checked> Tylko na tym komputerze</label>
+    <label><input type="radio" name="where" value="cloud" id="where-cloud"> Na komputerze i kopia w chmurze</label>
+    <small id="cloud-note"></small>
+    <button class="primary">Wybierz folder i utwórz</button>
+  </form>
+  <button id="project-close">Anuluj</button>
+</dialog>
 <dialog id="settings" class="small">
   <h2>⚙ Ustawienia</h2>
   <h3>Użycie <small id="plan-name"></small></h3>
-  <div class="usage" id="use3h"><div><b>Bieżąca sesja</b><span></span></div><progress max="100"></progress><small></small></div>
-  <div class="usage" id="useweek"><div><b>Limit tygodniowy</b><span></span></div><progress max="100"></progress><small></small></div>
+  <div class="usage" data-use="3h"><div><b>Bieżąca sesja</b><span></span></div><progress max="100"></progress><small></small></div>
+  <div class="usage" data-use="week"><div><b>Limit tygodniowy</b><span></span></div><progress max="100"></progress><small></small></div>
   <small id="total"></small>
   <h3>Dodatki</h3>
   <button id="studio-btn">🎨 Studio</button>
@@ -122,4 +147,5 @@
 <script src="app.js"></script>
 <script type="module" src="account.js"></script>
 <script src="remote.js"></script>
+<script src="projects.js"></script>
 </body></html>

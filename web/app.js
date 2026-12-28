@@ -208,6 +208,8 @@ const CHIPS = {
 };
 
 function draw() {
+  document.querySelector('main').classList.remove('paging');
+  $('#page').hidden = true;
   $('#log').replaceChildren();
   document.querySelector('main').classList.toggle('home', !current);
   if (current) current.messages.forEach(message);
@@ -487,12 +489,14 @@ renderer.setAnimationLoop(() => {
 
 // Code jako agent: model czyta i zmienia pliki w wybranym folderze, zapis i polecenia po zgodzie
 let folder = '';
+function folderChanged(path) { folder = path; showFolder(); }
 const post = async (url, body, signal) => (await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal })).json();
 function showFolder() { $('#folder').textContent = '📁 ' + (folder ? folder.split(/[\\/]/).pop() : 'Wybierz folder'); $('#folder').title = folder || 'Folder, w którym pracuje agent'; }
 async function chooseFolder() {
   const r = await post('api/folder', {});
   if (r.error) await tell(r.error);
   folder = r.folder || folder;
+  window.chickenSync?.();
   showFolder();
 }
 
@@ -544,6 +548,7 @@ async function agent(text) {
         if (s.action === 'write' && !t.error) { written.set(s.path, s.content); result += ' Nie zapisuj tej samej treści ponownie: uruchom albo zakończ.'; }
       } else result = 'Użytkownik się nie zgodził. Nie ponawiaj tego kroku.';
       const what = { list: '📂 Przegląda folder', read: '📄 Czyta ' + s.path, write: '✏️ Zapisuje ' + s.path, run: '▶ ' + s.command }[s.action] || s.action;
+      if (s.action !== 'list' && s.action !== 'read') window.chickenSync?.();
       reply.steps.push({ label: what + (allowed ? '' : ' (odrzucone)'), detail: result.slice(0, 3000) });
       history.push({ role: 'user', content: 'Wynik:\n' + result });
     }
@@ -555,6 +560,7 @@ async function agent(text) {
   if (tokens) { chat.tokens += tokens; reply.info += ' · ' + tokens + ' tokenów'; }
   chat.messages.push(reply);
   save(); draw();
+  window.chickenSync?.();
   rename(chat);
 }
 
@@ -562,12 +568,13 @@ async function send() {
   if (busy) return busy.abort();
   const text = $('#input').value.trim();
   if (!text) return;
+  if (/(z )?innego (komputera|urz[aą]dzenia)/i.test(text) && await window.Projects?.fromOtherDevice()) return;
   const url = site(text);
   if (url !== null) return browse(text, url);
   const made = mode === 'chat' && intent(text);
   if (made) return make(...made);
   const limit = window.Konto?.blocked();
-  if (limit) return tell(limit + ' Poczekaj albo kup wyższy plan.');
+  if (limit) { window.chickenSync?.(); return tell(limit + ' Poczekaj albo kup wyższy plan.'); }
   if (mode === 'code') {
     if (!folder && !current && await ask('W trybie Code mogę działać jak agent: czytać i zmieniać pliki w wybranym folderze. Wybrać folder?', 'Wybierz')) await chooseFolder();
     if (folder) return agent(text);
@@ -696,6 +703,7 @@ $('#tab-view').onclick = () => showCode(false);
 $('#tab-code').onclick = () => showCode(true);
 $('#panel-copy').onclick = () => navigator.clipboard.writeText($('#panel pre').textContent);
 $('#input').oninput = grow;
+$('#search-btn').onclick = () => { $('#search').hidden = !$('#search').hidden; if ($('#search').hidden) { $('#search').value = ''; list(); } else $('#search').focus(); };
 $('#browser-btn').onclick = () => {
   if (!['max', 'ultra'].includes(window.Konto?.plan())) return tell('Przeglądarka jest od planu Max.');
   if (window.chickenBrowser) window.chrome.webview.postMessage('browser:');

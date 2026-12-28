@@ -18,6 +18,7 @@ window.Konto = {
   plan,
   draw: () => draw(),
   db: () => db,
+  uid: () => profile?.id,
   addTokens(n) { localStorage.setItem(usageKey(), JSON.stringify([...usage(), [Date.now(), n]])); draw(); },
   blocked() {
     const [h3, week] = PLANS[plan()];
@@ -33,14 +34,21 @@ const left = ms => {
 };
 
 // limity są kroczące: najstarsze zużycie zwalnia się pierwsze
-function bar(id, span, max) {
-  const e = $(id), list = usage().filter(u => u[0] > Date.now() - span), used = list.reduce((s, u) => s + u[1], 0);
+function bar(key, span, max) {
+  const list = usage().filter(u => u[0] > Date.now() - span), used = list.reduce((s, u) => s + u[1], 0);
   const part = Math.min(100, used / max * 100);
-  if (id === '#use3h') $('#menu-usage').textContent = max === Infinity ? 'bez limitu' : Math.floor(part) + '%' + (list.length ? ' · za ' + left(list[0][0] + span - Date.now()) : '');
-  e.querySelector('span').textContent = max === Infinity ? 'bez limitu' : (used && part < 1 ? '<1' : Math.floor(part)) + '% wykorzystane';
-  e.querySelector('progress').value = used && part ? Math.max(part, 1) : 0;
-  e.querySelector('small').textContent = `${short(used)} z ${short(max)} tokenów` +
+  const percent = max === Infinity ? 'bez limitu' : (used && part < 1 ? '<1' : Math.floor(part)) + '% wykorzystane';
+  const note = `${short(used)} z ${short(max)} tokenów` +
     (list.length && max !== Infinity ? ` · zacznie się odnawiać za ${left(list[0][0] + span - Date.now())}` : '');
+  document.querySelectorAll(`[data-use="${key}"]`).forEach(e => {
+    e.querySelector('span').textContent = percent;
+    e.querySelector('progress').value = used && part ? Math.max(part, 1) : 0;
+    e.querySelector('small').textContent = note;
+  });
+  if (key === '3h') {
+    $('#use-ring').style.setProperty('--p', used && part ? Math.max(part, 4) : 0);
+    $('#menu-usage').textContent = max === Infinity ? 'bez limitu' : Math.floor(part) + '%' + (list.length ? ' · za ' + left(list[0][0] + span - Date.now()) : '');
+  }
 }
 
 function draw() {
@@ -52,8 +60,8 @@ function draw() {
   $('#signout-btn').hidden = !profile;
   document.body.dataset.login = profile ? profile.login : '';
   dispatchEvent(new Event('konto'));
-  bar('#use3h', 3 * 36e5, h3);
-  bar('#useweek', 7 * 864e5, week);
+  bar('3h', 3 * 36e5, h3);
+  bar('week', 7 * 864e5, week);
   $('#plan-name').textContent = 'Plan ' + p[0].toUpperCase() + p.slice(1);
   const effort = $('#effort');
   if (p === 'free') effort.value = 'normalny';

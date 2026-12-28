@@ -32,6 +32,7 @@ nav div span{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 nav div.on{background:var(--soft)}
 nav div button{border:0;background:none;padding:0 2px;visibility:hidden}nav div:hover button{visibility:visible}
 .plan{border-top:1px solid var(--line);padding-top:8px}
+.me-row{display:flex;align-items:center;gap:4px}.me-row #me-menu{flex:1;position:static}.me-row{position:relative}#use-menu{position:static}
 #me-menu summary{display:flex;align-items:center;gap:10px;padding:6px}
 #me-menu summary i{width:30px;height:30px;border-radius:50%;display:grid;place-items:center;background:var(--ink);color:var(--bg);font-weight:600}
 #me-menu summary b{margin-left:auto;color:var(--dim)}
@@ -181,3 +182,18 @@ dialog.ask p{white-space:pre-wrap;overflow-wrap:anywhere;max-height:50vh;overflo
 .msg .body img.asset{width:160px;height:160px;object-fit:cover;border-radius:12px;margin:6px 6px 0 0;display:inline-block;vertical-align:top}
 #games{max-width:96vw}#canvas{width:min(760px,90vw,108vh);height:auto;aspect-ratio:3/2;border-radius:14px}
 #canvas{align-self:center}
+#me-menu>div,#use-menu>div{left:0;right:0;width:auto;min-width:0}
+#use-ring{display:block;width:22px;height:22px;border-radius:50%;background:radial-gradient(closest-side,var(--side) 62%,transparent 66%),conic-gradient(var(--accent) calc(var(--p,0)*1%),var(--line) 0)}
+#use-menu>div{padding:10px 12px}#use-menu .usage{margin-top:8px;font-size:12.5px}.usage progress{width:100%}
+#search-btn,#projects-btn,#library-btn{border:0;background:none;text-align:left}
+main.paging #log,main.paging footer{display:none}
+#page{flex:1;overflow:auto;padding:8px max(20px,calc(50% - 460px)) 24px}
+.page-head{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;margin-bottom:8px}
+.page-head button.on{background:var(--soft);font-weight:600}
+.page-head:has(button.on){justify-content:flex-start}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px;margin-top:10px}
+.card{display:flex;flex-direction:column;gap:6px;border:1px solid var(--line);border-radius:14px;background:var(--card);padding:12px;overflow-wrap:anywhere}
+.card>div{display:flex;flex-wrap:wrap;gap:6px;margin-top:auto}
+.card img{width:100%;aspect-ratio:1;object-fit:cover;border-radius:10px}.card model-viewer{height:200px}
+#project{width:400px}#project form{display:flex;flex-direction:column;gap:8px;text-align:left}
+#project input:not([type=radio]){border:1px solid var(--line);border-radius:10px;padding:8px 10px;background:var(--card)}

@@ -18,7 +18,7 @@ class ChickenAI : Form
     static readonly string Local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
     readonly WebView2 view = new WebView2 { Dock = DockStyle.Fill };
     readonly Label info = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, Font = new Font("Segoe UI", 14) };
-    bool started;
+    bool started, saving, saved;
     // wbudowana przeglądarka: panel z prawej, z osobnym profilem (bez kont i haseł użytkownika)
     readonly Panel pane = new Panel { Dock = DockStyle.Right, Visible = false };
     readonly Splitter splitter = new Splitter { Dock = DockStyle.Right, Width = 6, Visible = false, BackColor = Color.FromArgb(228, 218, 195) };
@@ -42,6 +42,28 @@ class ChickenAI : Form
         info.Text = "🐔 Sprawdzam aktualizacje…";
         Controls.Add(info);
         Shown += async (s, e) => await Start();
+        // usypianie: Windows daje tylko chwilę, więc reszta dośle się po obudzeniu
+        Microsoft.Win32.SystemEvents.PowerModeChanged += (s, e) =>
+        {
+            if (e.Mode != Microsoft.Win32.PowerModes.StatusChange && !IsDisposed)
+                BeginInvoke(new Action(() => { if (view.CoreWebView2 != null) view.CoreWebView2.ExecuteScriptAsync("window.chickenSync && window.chickenSync()"); }));
+        };
+        FormClosing += async (s, e) =>
+        {
+            if (saved || view.CoreWebView2 == null) return;
+            e.Cancel = true;
+            if (saving) return;
+            saving = true;
+            // ostatnia kopia projektu w chmurze, najwyżej 20 sekund
+            try
+            {
+                await view.CoreWebView2.ExecuteScriptAsync("window.chickenSynced = false; Promise.resolve(window.chickenSync && window.chickenSync()).finally(() => window.chickenSynced = true)");
+                for (int i = 0; i < 40 && await view.CoreWebView2.ExecuteScriptAsync("window.chickenSynced") != "true"; i++) await Task.Delay(500);
+            }
+            catch (Exception) { }
+            saved = true;
+            BeginInvoke(new Action(Close));
+        };
         FormClosed += (s, e) => { if (started) Get("api/quit", "{}"); };
     }
 
