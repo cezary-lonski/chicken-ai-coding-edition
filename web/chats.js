@@ -26,7 +26,7 @@ async function run() {
     if (seen[id]?.at === at) continue;
     const remote = await get(id);
     const local = chats.find(c => c.id === id);
-    if (busy && local === current) continue;  // w trakcie odpowiedzi nie ruszamy otwartego czatu
+    if (local && ((busy && local === current) || local.messages.some(m => m.live))) continue;  // w trakcie odpowiedzi nie ruszamy
     if (remote.deleted) {
       if (local) { chats = chats.filter(c => c !== local); if (current === local) current = null; changed = true; }
       seen[id] = { at, gone: true };
@@ -42,7 +42,7 @@ async function run() {
 
   // do chmury: nowe i zmienione tutaj (czaty innego konta zostają tylko na komputerze)
   for (const chat of chats) {
-    if ((chat.owner && chat.owner !== uid) || (busy && chat === current) || !chat.messages.length) continue;
+    if ((chat.owner && chat.owner !== uid) || (busy && chat === current) || !chat.messages.length || chat.messages.some(m => m.live)) continue;
     if (!chat.id) { chat.id = newId(); changed = true; }
     if (!chat.owner) { chat.owner = uid; changed = true; }
     const sig = sign(chat);
@@ -68,15 +68,33 @@ async function run() {
 window.Chats = {
   sync: () => queue = queue.then(run).catch(e => console.warn('czaty:', e.message)),
   find: id => chats.find(c => c.id === id),
-  // zlecenie z telefonu trafia do tego samego czatu na komputerze
-  append(task, job, text) {
+  // zlecenie z telefonu widać w tym samym czacie na komputerze od razu, z odpowiedzią pisaną na żywo
+  start(task, job) {
     let chat = chats.find(c => c.id === task.chat);
     if (!chat) { chat = { id: task.chat, owner: window.Konto.uid(), title: task.text.slice(0, 40), mode: task.mode, messages: [], tokens: 0 }; chats.unshift(chat); }
-    const file = text.match(/^\[\[PLIK:(obraz|muzyka|3d):([\w-]+\.\w+)\]\]$/);
-    const reply = file ? { role: 'assistant', content: 'Gotowe:', media: 'media/' + file[2], kind: file[1], ask: task.text } : { role: 'assistant', content: text };
-    chat.messages.push({ role: 'user', content: task.text, job }, reply);
-    save();
-    if (!busy) document.querySelector('main').classList.contains('paging') ? list() : draw();
+    let at = chat.messages.findIndex(m => m.job === job);  // zlecenie wznowione po zamknięciu aplikacji
+    if (at < 0) at = chat.messages.push({ role: 'user', content: task.text, job }) - 1;
+    const reply = { role: 'assistant', content: 'Piszę…', live: true };
+    chat.messages.splice(at + 1, 1, reply);
+    let drawnAt = 0;
+    const show = () => {
+      if (busy || document.querySelector('main').classList.contains('paging')) return list();
+      current === chat ? draw() : list();
+    };
+    save(); show();
+    return {
+      memory: chat.messages.slice(0, at).slice(-12).map(({ role, content }) => ({ role, content })),
+      set(text) {
+        reply.content = text || 'Piszę…';
+        if (current === chat && Date.now() - drawnAt > 500) { drawnAt = Date.now(); show(); }
+      },
+      done(text) {
+        const file = text.match(/^\[\[PLIK:(obraz|muzyka|3d):([\w-]+\.\w+)\]\]$/);
+        delete reply.live;
+        Object.assign(reply, file ? { content: 'Gotowe:', media: 'media/' + file[2], kind: file[1], ask: task.text } : { content: text });
+        save(); show();
+      }
+    };
   }
 };
 setInterval(window.Chats.sync, 8000);

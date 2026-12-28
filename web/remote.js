@@ -11,17 +11,23 @@ function parse(prompt) {
   return m ? { chat: m[1], mode: m[2], effort: m[3], text: prompt.slice(m[0].length) } : { chat: 'stare', mode: 'chat', effort: 'normalny', text: prompt };
 }
 
-async function talk(job, messages) {
+async function talk(job, messages, onText) {
   const res = await fetch('api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mode: job.mode, effort: job.effort, coding: job.effort, messages }) });
   if (!res.ok) throw new Error('Serwer odpowiedział ' + res.status);
-  let text = '';
-  for (const line of (await res.text()).split('\n').filter(Boolean)) {
-    const d = JSON.parse(line);
-    if (d.error) throw new Error(d.error);
-    if (d.text) text += d.text;
-    if (d.tokens) window.Konto.addTokens(d.tokens);
+  const reader = res.body.getReader(), decoder = new TextDecoder();
+  let text = '', rest = '';
+  for (;;) {
+    const { value, done } = await reader.read();
+    const lines = (rest + decoder.decode(value, { stream: !done })).split('\n');
+    rest = done ? '' : lines.pop();
+    for (const line of lines.filter(Boolean)) {
+      const d = JSON.parse(line);
+      if (d.error) throw new Error(d.error);
+      if (d.text) { text += d.text; onText(text.split('[[')[0]); }  // polecenia dla generatora nie pokazujemy
+      if (d.tokens) window.Konto.addTokens(d.tokens);
+    }
+    if (done) return text;
   }
-  return text;
 }
 
 // obraz, muzyka i 3D: generator na tym komputerze, plik przez prywatną chmurę konta
@@ -34,12 +40,14 @@ async function generate(db, kind, prompt) {
   return `[[PLIK:${kind}:${name}]]`;
 }
 
-async function answer(db, job, history) {
+async function answer(db, job, history, onText) {
   const direct = job.mode === 'chat' && intent(job.text);
-  if (direct) return generate(db, ...direct);
-  const text = await talk(job, [...history, { role: 'user', content: job.text }]);
+  if (direct) { onText('Generuję…'); return generate(db, ...direct); }
+  const text = await talk(job, [...history, { role: 'user', content: job.text }], onText);
   const order = job.mode === 'chat' && text.match(/\[\[GENERUJ:\s*(obraz|muzyka|3d)\]\]\s*([^\n]*)/i);
-  return order ? generate(db, order[1].toLowerCase(), order[2].trim() || job.text) : text;
+  if (!order) return text;
+  onText('Generuję…');
+  return generate(db, order[1].toLowerCase(), order[2].trim() || job.text);
 }
 
 async function tick() {
@@ -66,25 +74,35 @@ async function tick() {
     label('Robię zlecenie…');
     // podczas długiej odpowiedzi telefon nadal widzi, że laptop żyje
     const alive = setInterval(() => db.rpc('mobile_ping').then(() => {}), 10000);
-    let result;
+    let result, view, sent = 0, writing = Promise.resolve();
     try {
       const task = parse(job.prompt);
       await window.Chats.sync();  // najpierw to, co doszło gdzie indziej
-      const chat = window.Chats.find(task.chat);
-      const old = await db.from('mobile_jobs').select('prompt,answer').eq('status', 'done').lt('id', job.id).order('id', { ascending: false }).limit(60);
-      // pamięć rozmowy tylko z tego samego czatu
-      const history = (old.data || []).map(j => ({ ...parse(j.prompt), answer: j.answer })).filter(j => j.chat === task.chat).slice(0, 6).reverse()
-        .flatMap(j => [{ role: 'user', content: j.text }, { role: 'assistant', content: j.answer.startsWith('[[PLIK:') ? 'Gotowe, plik wygenerowany.' : j.answer }]);
-      // cała rozmowa (także to, co pisane na komputerze) ma pierwszeństwo przed historią zleceń
-      const memory = chat ? chat.messages.slice(-12).map(({ role, content }) => ({ role, content })) : history;
-      result = { status: 'done', answer: (await answer(db, task, memory)).slice(0, 20000) };
-      window.Chats.append(task, job.id, result.answer);
+      const known = window.Chats.find(task.chat)?.messages.length;
+      view = window.Chats.start(task, job.id);
+      let memory = view.memory;
+      if (!known) {  // rozmowa sprzed synchronizacji: pamięć z dawnych zleceń tego czatu
+        const old = await db.from('mobile_jobs').select('prompt,answer').eq('status', 'done').lt('id', job.id).order('id', { ascending: false }).limit(60);
+        memory = (old.data || []).map(j => ({ ...parse(j.prompt), answer: j.answer })).filter(j => j.chat === task.chat).slice(0, 6).reverse()
+          .flatMap(j => [{ role: 'user', content: j.text }, { role: 'assistant', content: j.answer.startsWith('[[PLIK:') ? 'Gotowe, plik wygenerowany.' : j.answer }]);
+      }
+      // telefon widzi odpowiedź, gdy się pisze: co sekundę dosyłamy to, co już jest
+      const live = text => {
+        view.set(text);
+        if (Date.now() - sent < 900) return;
+        sent = Date.now();
+        writing = writing.then(() => db.from('mobile_jobs').update({ answer: text.slice(0, 20000) }).eq('id', job.id).eq('status', 'working')).then(() => {}, () => {});
+      };
+      result = { status: 'done', answer: (await answer(db, task, memory, live)).slice(0, 20000) };
+      view.done(result.answer);
       await window.Chats.sync();  // czat w chmurze, zanim telefon zobaczy „gotowe”
     } catch (e) {
       result = { status: 'error', answer: String(e.message).slice(0, 2000) };
+      view?.done('⚠️ ' + result.answer);
     } finally {
       clearInterval(alive);
     }
+    await writing;
     const saved = await db.from('mobile_jobs').update(result).eq('id', job.id);
     if (saved.error) { recovered = false; throw saved.error; }
     label('W gotowości');
@@ -102,6 +120,6 @@ btn.onclick = () => {
   tick();
 };
 // zegar w workerze: przeglądarka nie spowalnia go, gdy okno jest zminimalizowane
-new Worker(URL.createObjectURL(new Blob(['setInterval(()=>postMessage(0),5000)'], { type: 'text/javascript' }))).onmessage = tick;
+new Worker(URL.createObjectURL(new Blob(['setInterval(()=>postMessage(0),2000)'], { type: 'text/javascript' }))).onmessage = tick;
 tick();
 })();
