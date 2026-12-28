@@ -108,6 +108,14 @@
     <input id="login" placeholder="login" autocomplete="username" required pattern="[a-z0-9_]{3,20}">
     <input id="pass" type="password" placeholder="hasło (min. 8 znaków)" autocomplete="current-password" required minlength="8">
     <button class="primary" value="in">Zaloguj</button> <button value="up">Załóż konto</button>
+    <button type="button" class="link" id="forgot">Nie pamiętam hasła</button>
+  </form>
+  <form id="recover" hidden>
+    <p>Podaj login, kod ratunkowy i nowe hasło. Starego hasła nie da się odczytać.</p>
+    <input id="recover-login" placeholder="login" required pattern="[a-z0-9_]{3,20}">
+    <input id="recover-code" placeholder="kod ratunkowy XXXX-XXXX-XXXX-XXXX" autocomplete="off" required maxlength="40">
+    <input id="recover-pass" type="password" placeholder="nowe hasło (min. 8 znaków)" autocomplete="new-password" required minlength="8" maxlength="72">
+    <button class="primary">Ustaw nowe hasło</button> <button type="button" id="recover-back">Wróć</button>
   </form>
   <div id="me" hidden>
     <h3 id="balance"></h3><p id="until"></p>
@@ -122,7 +130,7 @@
       <b>Max</b><button data-plan="max" data-period="tydzien">1500 🪙</button><button data-plan="max" data-period="miesiac">5000 🪙</button>
       <b>Ultra</b><button data-plan="ultra" data-period="tydzien">3000 🪙</button><button data-plan="ultra" data-period="miesiac">10000 🪙</button>
     </div>
-    <button id="logout">Wyloguj</button>
+    <button id="rescue">Nowy kod ratunkowy</button> <button id="logout">Wyloguj</button>
   </div>
   <p id="account-msg" role="status"></p>
 </dialog>

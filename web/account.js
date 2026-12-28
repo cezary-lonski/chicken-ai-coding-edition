@@ -67,7 +67,8 @@ function draw() {
   if (p === 'free') effort.value = 'normalny';
   effort.disabled = p === 'free';
   effort.title = p === 'free' ? 'Effort od planu Pro' : '';
-  $('#login-form').hidden = !!profile;
+  $('#login-form').hidden = !!profile || !$('#recover').hidden;
+  if (profile) $('#recover').hidden = true;
   $('#me').hidden = !profile;
   if (profile) {
     $('#balance').textContent = `Portfel w aplikacji: ${profile.portfel} 🪙`;
@@ -101,6 +102,35 @@ $('#login-form').onsubmit = async e => {
   const why = { user_already_exists: 'Ten login jest już zajęty.', invalid_credentials: 'Zły login lub hasło.' };
   $('#account-msg').textContent = error ? why[error.code] || error.message : '';
   if (!error) $('#pass').value = '';
+  await refresh();
+  if (up && !error) await rescue();
+};
+// kod ratunkowy: jedyny sposób na nowe hasło, pokazywany tylko raz (w bazie jest sam skrót)
+async function showCode(code) {
+  if (await ask(`Twój kod ratunkowy:\n\n${code}\n\nZapisz go poza tym komputerem. Gdy zapomnisz hasła, tylko on pozwoli ustawić nowe. Drugi raz go nie pokażę.`, 'Kopiuj')) navigator.clipboard.writeText(code);
+}
+async function rescue() {
+  const { data, error } = await db.rpc('nowy_kod_ratunkowy');
+  if (error) return say(error.message);
+  await showCode(data);
+}
+$('#rescue').onclick = async () => { if (db && await ask('Utworzyć nowy kod ratunkowy? Poprzedni przestanie działać.', 'Utwórz')) await rescue(); };
+const recovering = on => { $('#recover').hidden = !on; $('#login-form').hidden = on; $('#account-msg').textContent = ''; };
+$('#forgot').onclick = () => { $('#recover-login').value = $('#login').value; recovering(true); };
+$('#recover-back').onclick = () => recovering(false);
+$('#recover').onsubmit = async e => {
+  e.preventDefault();
+  if (!db) return;
+  const login = $('#recover-login').value, haslo = $('#recover-pass').value;
+  $('#account-msg').textContent = 'Chwila…';
+  const { data, error } = await db.rpc('odzyskaj_haslo', { konto: login, kod: $('#recover-code').value, haslo });
+  if (error) return say(error.message);
+  $('#recover').reset();
+  recovering(false);
+  $('#login').value = login;
+  await showCode(data);
+  await db.auth.signInWithPassword({ email: login + '@konta.kurczak.lonski.pl', password: haslo });
+  say('Nowe hasło ustawione.');
   refresh();
 };
 $('#logout').onclick = async () => { await db.auth.signOut({ scope: 'local' }); refresh(); };
