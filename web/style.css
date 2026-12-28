@@ -179,3 +179,5 @@ dialog.ask p{white-space:pre-wrap;overflow-wrap:anywhere;max-height:50vh;overflo
 .bar-line em{display:block;height:100%;background:var(--accent);border-radius:5px;transition:width .4s}
 @keyframes spin{to{transform:rotate(1turn)}}
 .msg .body img.asset{width:160px;height:160px;object-fit:cover;border-radius:12px;margin:6px 6px 0 0;display:inline-block;vertical-align:top}
+#games{max-width:96vw}#canvas{width:min(760px,90vw,108vh);height:auto;aspect-ratio:3/2;border-radius:14px}
+#canvas{align-self:center}
