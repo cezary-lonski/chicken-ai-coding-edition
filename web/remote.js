@@ -69,11 +69,17 @@ async function tick() {
     let result;
     try {
       const task = parse(job.prompt);
+      await window.Chats.sync();  // najpierw to, co doszło gdzie indziej
+      const chat = window.Chats.find(task.chat);
       const old = await db.from('mobile_jobs').select('prompt,answer').eq('status', 'done').lt('id', job.id).order('id', { ascending: false }).limit(60);
       // pamięć rozmowy tylko z tego samego czatu
       const history = (old.data || []).map(j => ({ ...parse(j.prompt), answer: j.answer })).filter(j => j.chat === task.chat).slice(0, 6).reverse()
         .flatMap(j => [{ role: 'user', content: j.text }, { role: 'assistant', content: j.answer.startsWith('[[PLIK:') ? 'Gotowe, plik wygenerowany.' : j.answer }]);
-      result = { status: 'done', answer: (await answer(db, task, history)).slice(0, 20000) };
+      // cała rozmowa (także to, co pisane na komputerze) ma pierwszeństwo przed historią zleceń
+      const memory = chat ? chat.messages.slice(-12).map(({ role, content }) => ({ role, content })) : history;
+      result = { status: 'done', answer: (await answer(db, task, memory)).slice(0, 20000) };
+      window.Chats.append(task, job.id, result.answer);
+      await window.Chats.sync();  // czat w chmurze, zanim telefon zobaczy „gotowe”
     } catch (e) {
       result = { status: 'error', answer: String(e.message).slice(0, 2000) };
     } finally {

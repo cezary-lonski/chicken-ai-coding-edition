@@ -105,6 +105,7 @@ async function syncLibrary() {
 // po każdej zmianie, przy końcu limitu, co minutę i przed zamknięciem: jedna synchronizacja naraz
 window.chickenSync = () => queue = queue.then(async () => {
   if (!paid()) return;
+  await window.Chats?.sync();
   await syncLibrary();
   const { projects, folder } = await (await fetch('api/projects')).json();
   const p = projects.find(x => x.folder === folder && x.cloud);
