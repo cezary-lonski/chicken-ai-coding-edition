@@ -31,23 +31,40 @@ async function talk(job, messages, onText) {
 }
 
 // obraz, muzyka i 3D: generator na tym komputerze, plik przez prywatną chmurę konta
-async function generate(db, kind, prompt) {
+async function generate(db, kind, prompt, report) {
   label('Generuję dla telefonu…');
-  const path = await Studio.generate(kind, prompt), name = path.split('/').pop();
+  let done = false, p = 0;
+  // postęp jedzie w polu answer jako [[POSTEP]]{...}; limit pola to 20000 znaków, więc za duży podgląd pomijamy
+  const send = (stage, preview = '') => {
+    const state = JSON.stringify({ kind, stage, p, preview });
+    report('[[POSTEP]]' + (state.length < 19000 ? state : JSON.stringify({ kind, stage, p })));
+  };
+  send('Zaczynam…');
+  const made = Studio.generate(kind, prompt).finally(() => done = true);
+  made.catch(() => {});  // błąd łapie await niżej
+  while (!done) {
+    await new Promise(r => setTimeout(r, 1000));
+    try {
+      const s = await (await fetch('api/progress')).json();
+      if (done || !s.stage) continue;
+      p = Math.max(p, window.Live.part(s, kind));
+      send(s.stage, s.preview);
+    } catch { /* podgląd to dodatek */ }
+  }
+  const path = await made, name = path.split('/').pop();
   const blob = await (await fetch(path)).blob();
   const { error } = await db.storage.from('chmura').upload(`${window.Konto.uid()}/library/${name}`, blob, { upsert: true, contentType: blob.type || 'application/octet-stream' });
   if (error) throw new Error('Plik powstał, ale nie zmieścił się w chmurze: ' + error.message);
   return `[[PLIK:${kind}:${name}]]`;
 }
 
-async function answer(db, job, history, onText) {
+async function answer(db, job, history, onText, report) {
   const direct = job.mode === 'chat' && intent(job.text);
-  if (direct) { onText('Generuję…'); return generate(db, ...direct); }
+  if (direct) return generate(db, ...direct, report);
   const text = await talk(job, [...history, { role: 'user', content: job.text }], onText);
   const order = job.mode === 'chat' && text.match(/\[\[GENERUJ:\s*(obraz|muzyka|3d)\]\]\s*([^\n]*)/i);
   if (!order) return text;
-  onText('Generuję…');
-  return generate(db, order[1].toLowerCase(), order[2].trim() || job.text);
+  return generate(db, order[1].toLowerCase(), order[2].trim() || job.text, report);
 }
 
 async function tick() {
@@ -86,14 +103,15 @@ async function tick() {
         memory = (old.data || []).map(j => ({ ...parse(j.prompt), answer: j.answer })).filter(j => j.chat === task.chat).slice(0, 6).reverse()
           .flatMap(j => [{ role: 'user', content: j.text }, { role: 'assistant', content: j.answer.startsWith('[[PLIK:') ? 'Gotowe, plik wygenerowany.' : j.answer }]);
       }
-      // telefon widzi odpowiedź, gdy się pisze: co sekundę dosyłamy to, co już jest
-      const live = text => {
-        view.set(text);
+      // telefon widzi odpowiedź, gdy się pisze (albo postęp generatora): co chwilę dosyłamy to, co już jest
+      const send = text => {
         if (Date.now() - sent < 900) return;
         sent = Date.now();
         writing = writing.then(() => db.from('mobile_jobs').update({ answer: text.slice(0, 20000) }).eq('id', job.id).eq('status', 'working')).then(() => {}, () => {});
       };
-      result = { status: 'done', answer: (await answer(db, task, memory, live)).slice(0, 20000) };
+      const live = text => { view.set(text); send(text); };
+      const report = text => { view.set('Generuję…'); send(text); };
+      result = { status: 'done', answer: (await answer(db, task, memory, live, report)).slice(0, 20000) };
       view.done(result.answer);
       await window.Chats.sync();  // czat w chmurze, zanim telefon zobaczy „gotowe”
     } catch (e) {
