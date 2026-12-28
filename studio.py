@@ -1,5 +1,5 @@
 """Studio AI: instalacja (dopiero po kliknięciu) i generowanie obrazów/muzyki przez lokalne ComfyUI."""
-import base64, json, os, random, shutil, socket, subprocess, sys, threading, time, urllib.parse, urllib.request, zipfile
+import array, base64, json, math, os, random, shutil, socket, struct, subprocess, sys, threading, time, urllib.parse, urllib.request, zipfile, zlib
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "studio")
 PORTABLE = os.path.join(ROOT, "ComfyUI_windows_portable")
@@ -38,6 +38,31 @@ lock = threading.Lock()
 # to, co okno aplikacji pokazuje w trakcie generowania
 live = {"stage": "", "value": 0, "max": 0, "preview": "", "source": ""}
 comfy_process = None
+stop = threading.Event()  # przycisk Stop w oknie
+
+class Stopped(RuntimeError):
+    pass
+
+def interrupt():
+    try:
+        call(COMFY + "/interrupt", {})
+    except (OSError, ValueError):
+        pass  # studio jeszcze nie działa: wystarczy sama flaga
+
+def cancel():
+    stop.set()
+    interrupt()
+
+def unfinished():
+    """Ostatni podgląd zapisany jako plik: tyle generator zdążył narysować."""
+    head, _, data = live["preview"].partition(",")
+    if not data:
+        raise Stopped("Zatrzymano, zanim coś powstało")
+    name = os.urandom(4).hex() + (".png" if "png" in head else ".jpg")
+    os.makedirs(OUT, exist_ok=True)
+    with open(os.path.join(OUT, name), "wb") as f:
+        f.write(base64.b64decode(data))
+    return name
 
 def marker(part):
     return os.path.join(ROOT, "gotowe-" + part)
@@ -278,18 +303,22 @@ def watch(events, job):
             mime = "png" if data[4:8] == b"\x00\x00\x00\x02" else "jpeg"
             live["preview"] = f"data:image/{mime};base64," + base64.b64encode(data[8:]).decode()
         elif kind == 1:
+            if stop.is_set():
+                interrupt()  # Stop wciśnięty, zanim zadanie ruszyło
             msg = json.loads(data)
             info = msg.get("data", {})
             if info.get("prompt_id") != job:
                 continue
             if msg["type"] == "progress":
                 live.update(value=info["value"], max=info["max"])
-            elif msg["type"] in ("execution_success", "execution_error") or (msg["type"] == "executing" and info.get("node") is None):
+            elif msg["type"] in ("execution_success", "execution_error", "execution_interrupted") or (msg["type"] == "executing" and info.get("node") is None):
                 return
 
 def run(graph, stage):
     """Zleca zadanie w ComfyUI i zapisuje wynik w studio/outputs."""
     live.update(stage=stage, value=0, max=0, preview="")
+    if stop.is_set():
+        raise Stopped("Zatrzymano")
     client = os.urandom(8).hex()
     try:
         events = listen(client)
@@ -313,6 +342,8 @@ def run(graph, stage):
                 os.makedirs(OUT, exist_ok=True)
                 urllib.request.urlretrieve(f"{COMFY}/view?{query}", os.path.join(OUT, name))
                 return name
+        if stop.is_set():
+            raise Stopped("Zatrzymano")
         raise RuntimeError("Generowanie się nie udało, szczegóły w studio/comfy.log")
     raise RuntimeError("Generowanie trwa zbyt długo")
 
@@ -321,6 +352,177 @@ def image_model(exact):
     order = ["flux", "turbo"] if exact else ["turbo", "flux"]
     return next((p for p in order if p in parts()), None)
 
+# --- malowanie bryły: obrazek, z którego powstała, nałożony od strony, z której był narysowany
+def read_png(path):
+    """PNG 8-bit RGB/RGBA bez przeplotu (takie zapisuje ComfyUI) -> (szerokość, wysokość, kanały, bajty)."""
+    with open(path, "rb") as f:
+        data = f.read()
+    at, packed = 8, b""
+    while at < len(data):
+        size, kind = struct.unpack(">I4s", data[at:at + 8])
+        body = data[at + 8:at + 8 + size]
+        if kind == b"IHDR":
+            width, height, depth, color, _, _, lace = struct.unpack(">IIBBBBB", body)
+        elif kind == b"IDAT":
+            packed += body
+        at += size + 12
+    if depth != 8 or color not in (2, 6) or lace:
+        raise ValueError("nieobsługiwany PNG")
+    n = 3 if color == 2 else 4
+    raw, step = zlib.decompress(packed), width * n
+    out, prev = bytearray(), bytearray(step)
+    for y in range(height):
+        kind = raw[y * (step + 1)]
+        row = bytearray(raw[y * (step + 1) + 1:(y + 1) * (step + 1)])
+        for i in range(step):
+            a = row[i - n] if i >= n else 0
+            b = prev[i]
+            if kind == 1:
+                row[i] = (row[i] + a) & 255
+            elif kind == 2:
+                row[i] = (row[i] + b) & 255
+            elif kind == 3:
+                row[i] = (row[i] + (a + b) // 2) & 255
+            elif kind == 4:
+                c = prev[i - n] if i >= n else 0
+                pa, pb, pc = abs(b - c), abs(a - c), abs(a + b - 2 * c)
+                row[i] = (row[i] + (a if pa <= pb and pa <= pc else b if pb <= pc else c)) & 255
+        out += row
+        prev = row
+    return width, height, n, out
+
+GRID = 48
+
+def stretch(points):
+    """Zarys na siatce GRID x GRID, rozciągnięty do ramki obiektu (porównujemy kształt, nie położenie)."""
+    xs, ys = [p[0] for p in points], [p[1] for p in points]
+    x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
+    w, h = (x1 - x0) or 1, (y1 - y0) or 1
+    cells = {(int((x - x0) / w * (GRID - 1)), int((y - y0) / h * (GRID - 1))) for x, y in points}
+    return cells, (x0, y0, w, h)
+
+def subject(picture):
+    """Piksele przedmiotu: wszystko, do czego nie da się dojść od brzegu po tle."""
+    width, height, n, px = read_png(picture)
+    step = max(1, width // 192)
+    w, h = width // step, height // step
+    color = lambda x, y: px[(y * step * width + x * step) * n:(y * step * width + x * step) * n + 3]
+    back = color(0, 0)
+    seen, todo = set(), [(x, y) for x in range(w) for y in (0, h - 1)] + [(x, y) for y in range(h) for x in (0, w - 1)]
+    while todo:
+        x, y = todo.pop()
+        if (x, y) in seen or not (0 <= x < w and 0 <= y < h) or sum(abs(a - b) for a, b in zip(color(x, y), back)) > 36:
+            continue
+        seen.add((x, y))
+        todo += [(x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)]
+    points = [(x * step / width, y * step / height) for x in range(w) for y in range(h) if (x, y) not in seen]
+    if len(points) < 50:
+        raise ValueError("nie widać przedmiotu na obrazku")
+    return points
+
+def bleed(picture, reach=40):
+    """Tekstura bez białego tła: kolory z brzegów przedmiotu rozlane na zewnątrz (inaczej boki mają białe łaty)."""
+    width, height, n, px = read_png(picture)
+    total = width * height
+    color = [bytes(px[i * n:i * n + 3]) for i in range(total)]
+    back = color[0]
+
+    def near(i):
+        x = i % width
+        return [j for j, ok in ((i - 1, x > 0), (i + 1, x < width - 1), (i - width, i >= width), (i + width, i < total - width)) if ok]
+
+    outside = bytearray(total)
+    todo = [i for i in range(total) if i < width or i >= total - width or i % width in (0, width - 1)]
+    while todo:
+        i = todo.pop()
+        if not outside[i] and sum(abs(a - b) for a, b in zip(color[i], back)) <= 36:
+            outside[i] = 1
+            todo += near(i)
+    # jasna obwódka przy samym brzegu też jest tłem
+    for _ in range(2):
+        for i in [i for i in range(total) if not outside[i] and any(outside[j] for j in near(i))]:
+            outside[i] = 1
+    edge = [i for i in range(total) if not outside[i]]
+    for _ in range(reach):
+        following = []
+        for i in edge:
+            for j in near(i):
+                if outside[j]:
+                    outside[j], color[j] = 0, color[i]
+                    following.append(j)
+        edge = following
+
+    raw = b"".join(b"\0" + b"".join(color[y * width:(y + 1) * width]) for y in range(height))
+    chunk = lambda kind, body: struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(raw, 6)) + chunk(b"IEND", b""))
+
+def view(xyz, turn, tilt):
+    """Rzut na ekran kamery obróconej o `turn` i patrzącej z góry pod kątem `tilt` (oś y w dół, jak na obrazku)."""
+    ct, st = math.cos(turn), math.sin(turn)
+    ce, se = math.cos(tilt), math.sin(tilt)
+    return [(x * ct - z * st, (x * st + z * ct) * se - y * ce) for x, y, z in xyz]
+
+def paint(model, picture):
+    """Dokłada do pliku GLB obrazek jako teksturę. Boki i tył dostają przybliżone kolory."""
+    with open(model, "rb") as f:
+        data = f.read()
+    size = struct.unpack("<I", data[12:16])[0]
+    gltf, blob = json.loads(data[20:20 + size]), bytearray(data[28 + size:])
+    part = gltf["meshes"][0]["primitives"][0]
+    acc = gltf["accessors"][part["attributes"]["POSITION"]]
+    where = gltf["bufferViews"][acc["bufferView"]].get("byteOffset", 0) + acc.get("byteOffset", 0)
+    flat = array.array("f", bytes(blob[where:where + acc["count"] * 12]))
+    xyz = list(zip(flat[0::3], flat[1::3], flat[2::3]))
+
+    target, frame = stretch(subject(picture))
+    ratio = frame[2] / frame[3]
+    sample = xyz[::max(1, len(xyz) // 12000)]
+
+    def fit(angle):
+        turn, tilt = angle
+        cells, box = stretch(view(sample, math.radians(turn), math.radians(tilt)))
+        same = len(cells & target) / len(cells | target)
+        return same - .25 * abs(math.log(box[2] / box[3] / ratio))  # proporcje też muszą się zgadzać
+
+    # najpierw zgrubnie, potem dokładniej wokół najlepszego; przy remisie wygrywa widok od przodu
+    turn, tilt = max(((a, e) for a in (0, 45, -45, 30, -30, 60, -60, 15, -15, 90, -90, 135, -135, 180)
+                      for e in (0, 15, 30, 45)), key=fit)
+    turn, tilt = max(((turn + a, max(0, tilt + e)) for a in (0, -8, 8) for e in (0, -8, 8)), key=fit)
+
+    flat_view = view(xyz, math.radians(turn), math.radians(tilt))
+    xs, ys = [p[0] for p in flat_view], [p[1] for p in flat_view]
+    x0, y0 = min(xs), min(ys)
+    kx, ky = frame[2] / (max(xs) - x0 or 1), frame[3] / (max(ys) - y0 or 1)
+    uv = array.array("f", [v for x, y in flat_view for v in (frame[0] + (x - x0) * kx, frame[1] + (y - y0) * ky)])
+
+    image = bleed(picture)
+    for chunk, target_id in ((uv.tobytes(), 34962), (image, None)):
+        blob += b"\0" * (-len(blob) % 4)
+        entry = {"buffer": 0, "byteOffset": len(blob), "byteLength": len(chunk)}
+        if target_id:
+            entry["target"] = target_id
+        gltf["bufferViews"].append(entry)
+        blob += chunk
+    views = len(gltf["bufferViews"])
+    gltf["accessors"].append({"bufferView": views - 2, "componentType": 5126, "count": len(xyz), "type": "VEC2"})
+    part["attributes"]["TEXCOORD_0"] = len(gltf["accessors"]) - 1
+    gltf["images"] = [{"bufferView": views - 1, "mimeType": "image/png"}]
+    gltf["samplers"] = [{"wrapS": 33071, "wrapT": 33071}]
+    gltf["textures"] = [{"source": 0, "sampler": 0}]
+    gltf["materials"] = [{"doubleSided": True, "pbrMetallicRoughness": {
+        "baseColorTexture": {"index": 0}, "metallicFactor": 0.0, "roughnessFactor": 0.9}}]
+    blob += b"\0" * (-len(blob) % 4)
+    gltf["buffers"] = [{"byteLength": len(blob)}]
+    head = json.dumps(gltf, separators=(",", ":")).encode()
+    head += b" " * (-len(head) % 4)
+    with open(model + ".tmp", "wb") as f:
+        f.write(struct.pack("<4sII", b"glTF", 2, 28 + len(head) + len(blob)))
+        f.write(struct.pack("<I4s", len(head), b"JSON") + head)
+        f.write(struct.pack("<I4s", len(blob), b"BIN\0") + blob)
+    os.replace(model + ".tmp", model)
+    return turn, tilt
+
 def generate(kind, prompt, exact, ready="", source=""):
     """ready: gotowy opis po angielsku od modelu czatu; source: poprzedni obraz do poprawienia."""
     source = os.path.basename(source)
@@ -328,6 +530,7 @@ def generate(kind, prompt, exact, ready="", source=""):
     if not needed[kind]:
         raise RuntimeError("Tego generatora jeszcze nie pobrano. Uruchom instalator i zaznacz go.")
     with lock:  # jedna generacja naraz: 8 GB VRAM
+        stop.clear()
         live.update(stage="Czytam opis", value=0, max=0, preview="", source="")
         if kind == "3d":
             prompt += ", single object, centered, plain white background"
@@ -338,7 +541,7 @@ def generate(kind, prompt, exact, ready="", source=""):
         try:
             if kind == "obraz":
                 graph = workflow(needed[kind], text, exact)
-                if source.endswith(".png") and os.path.isfile(os.path.join(OUT, source)):
+                if source.endswith((".png", ".jpg")) and os.path.isfile(os.path.join(OUT, source)):
                     to_input(source)
                     graph = revise(graph, needed[kind], source)
                 return "media/" + run(graph, "Układam piksele")
@@ -347,6 +550,18 @@ def generate(kind, prompt, exact, ready="", source=""):
             picture = run(workflow("turbo", text, True), "Rysuję wzór dla bryły")
             live["source"] = "media/" + picture
             to_input(picture)
-            return "media/" + run(workflow("3d", picture, exact), "Lepię bryłę")
+            model = run(workflow("3d", picture, exact), "Lepię bryłę")
+            live["stage"] = "Lepię bryłę i maluję"
+            try:
+                paint(os.path.join(OUT, model), os.path.join(OUT, picture))
+            except Exception as e:  # zostaje szara bryła, ale model nie przepada
+                print("malowanie się nie udało:", e)
+            return "media/" + model
+        except Stopped:
+            if kind != "obraz":
+                raise
+            return "media/" + unfinished()
         finally:
+            # następne okno nie może odczytać końcówki tego zlecenia i utknąć na 99%
+            live.update(stage="", value=0, max=0, preview="", source="")
             call(COMFY + "/free", {"unload_models": True, "free_memory": True})

@@ -3,6 +3,10 @@ const $ = s => document.querySelector(s);
 const KEY = 'chicken-chats';
 let chats = JSON.parse(localStorage.getItem(KEY) || '[]');
 let current = null, mode = localStorage.getItem('chicken-mode') || 'chat', busy = null;
+// wiadomości wysłane w trakcie pracy czekają w kolejce, aż model będzie wolny
+let working = false;
+const queue = [];
+const occupied = () => working || !!busy;
 
 const save = () => localStorage.setItem(KEY, JSON.stringify(chats));
 function el(tag, cls, text) {
@@ -156,7 +160,7 @@ function thinking(label = 'Myślę…') {
 
 function showModels(box, models) {
   for (const made of models || []) {
-    const is3d = made.url.endsWith('.glb'), isImage = made.url.endsWith('.png');
+    const is3d = made.url.endsWith('.glb'), isImage = /\.(png|jpg)$/.test(made.url);
     const out = el(is3d ? 'model-viewer' : isImage ? 'img' : 'audio', is3d || isImage ? 'asset' : '');
     out.setAttribute('src', made.url); out.title = made.name;
     if (is3d) { out.setAttribute('camera-controls', ''); out.setAttribute('auto-rotate', ''); }
@@ -176,7 +180,7 @@ function message(m) {
     showSteps(steps, m.steps);
     content.prepend(...steps.children);
     if (m.media) {
-      const isImage = m.media.endsWith('.png'), is3d = m.media.endsWith('.glb');
+      const isImage = /\.(png|jpg)$/.test(m.media), is3d = m.media.endsWith('.glb');
       const out = el(isImage ? 'img' : is3d ? 'model-viewer' : 'audio', isImage ? 'made' : '');
       out.setAttribute('src', m.media);
       if (isImage) out.alt = m.content; else if (is3d) { out.setAttribute('camera-controls', ''); out.setAttribute('auto-rotate', ''); } else out.controls = true;
@@ -200,10 +204,10 @@ function message(m) {
 // ponawia ostatnią odpowiedź tekstową (przycisk widać tylko pod ostatnią)
 function retry(m) {
   const list = current?.messages;
-  if (busy || !list || list.at(-1) !== m || m.media || list.at(-2)?.role !== 'user') return;
+  if (occupied() || !list || list.at(-1) !== m || m.media || list.at(-2)?.role !== 'user') return;
   $('#input').value = list.at(-2).content;
   list.splice(-2);
-  send();
+  work(send);
 }
 
 function hello() {
@@ -272,17 +276,17 @@ function list() {
     const d = el('div', c === current ? 'on' : '');
     d.append(el('span', '', c.title), icon('close', button('', async e => {
       e.stopPropagation();
-      if (busy || !await ask('Usunąć rozmowę „' + c.title + '”?', 'Usuń') || busy) return;
+      if (occupied() || !await ask('Usunąć rozmowę „' + c.title + '”?', 'Usuń') || occupied()) return;
       chats = chats.filter(x => x !== c); if (current === c) current = null; save(); draw();
     })));
-    d.onclick = () => { if (!busy) { current = c; closePanel(); draw(); } };
+    d.onclick = () => { if (!occupied()) { current = c; closePanel(); draw(); } };
     return d;
   }));
   $('#total').textContent = chats.reduce((s, c) => s + (c.tokens || 0), 0).toLocaleString('pl') + ' tok.';
 }
 
 function setMode(m) {
-  if (busy) return;
+  if (occupied()) return;
   mode = m; localStorage.setItem('chicken-mode', m); current = null;
   document.querySelectorAll('[data-mode]').forEach(b => b.classList.toggle('on', b.dataset.mode === m));
   document.body.dataset.view = m;
@@ -310,7 +314,7 @@ const ICONS = {
   '3d': '<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9"/>',
   kod: '<path d="M8 7l-5 5 5 5M16 7l5 5-5 5M14 4l-4 16"/>'
 };
-const STATES = { queue: 'W kolejce', wait: 'Oczekuje', run: 'Generowanie…', done: 'Gotowe', fail: 'Nie wyszło' };
+const STATES = { queue: 'W kolejce', wait: 'Oczekuje', run: 'Generowanie…', done: 'Gotowe', fail: 'Nie wyszło', stop: 'Zatrzymane' };
 const task = (kind, title, sub, state = 'queue') => ({ kind, title, sub, state, p: 0 });
 
 function cards(tasks) {
@@ -359,7 +363,7 @@ async function brief(text, kind, last) {
   return { akcja: kind ? 'nowy' : 'rozmowa', opis: text, kind };
 }
 
-const extras = (plan, last) => ({ english: plan.prompt, source: plan.akcja === 'zmiana' ? last?.url : '' });
+const extras = (plan, last) => ({ english: plan.prompt, source: plan.baza ? last?.url : '' });
 const HERE = { obraz: 'Oto twój obraz', muzyka: 'Oto twoja muzyka', '3d': 'Oto twój model 3D' };
 
 // ordered: zlecił to model czatu, więc wiadomość użytkownika już jest w rozmowie
@@ -369,9 +373,10 @@ async function make(kind, prompt, ordered, plan) {
   if (!text) return tell('Napisz w polu, co mam zrobić.');
   if (!current) { current = { title: text.slice(0, 40), mode, messages: [], tokens: 0 }; chats.unshift(current); }
   const chat = current;
-  if (!ordered) { chat.messages.push({ role: 'user', content: text }); $('#input').value = ''; }
+  if (!ordered) { chat.messages.push({ role: 'user', content: text }); if (!prompt) $('#input').value = ''; }
   draw();
   busy = new AbortController();
+  const signal = busy.signal;
   const last = lastMade(chat.messages);
   if (!plan) {
     const think = thinking('Czytam, co mam zrobić…');
@@ -379,6 +384,13 @@ async function make(kind, prompt, ordered, plan) {
     plan = await brief(text, kind, last);
     think.remove();
   }
+  if (signal.aborted) {  // zatrzymane, zanim generator ruszył
+    busy = null;
+    chat.messages.push({ role: 'assistant', content: '(zatrzymano)' });
+    save(); draw();
+    return;
+  }
+  signal.addEventListener('abort', cancel);
   const body = message({ role: 'assistant', content: `Zaczynam generowanie: ${plan.opis}` });
   body.querySelector('.foot').remove();
   const wait = el('div', 'wait');
@@ -392,16 +404,17 @@ async function make(kind, prompt, ordered, plan) {
   const reply = { role: 'assistant', content: '', tasks: [job], ask: plan.opis, kind };
   try {
     reply.media = await Studio.generate(kind, plan.prompt ? plan.opis : text, extras(plan, last));
-    reply.content = `${HERE[kind]}: ${plan.opis}\n\nChcesz coś zmienić, czy jest okej?`;
-  } catch (e) { reply.content = 'Błąd: ' + e.message; }
-  job.state = reply.media ? 'done' : 'fail';
+    reply.content = signal.aborted && kind === 'obraz' ? `Zatrzymano. Oto niedokończony obraz: ${plan.opis}`
+      : `${HERE[kind]}: ${plan.opis}\n\nChcesz coś zmienić, czy jest okej?`;
+  } catch (e) { reply.content = signal.aborted ? '(zatrzymano)' : 'Błąd: ' + e.message; }
+  job.state = signal.aborted ? 'stop' : reply.media ? 'done' : 'fail';
   stopLive();
   busy = null;
   chat.messages.push(reply);
   save(); draw();
   rename(chat);
   const img = [...document.querySelectorAll('#log img.made')].pop();
-  if (reply.media?.endsWith('.png') && img) Live.reveal(img);
+  if (reply.media?.endsWith('.png') && img && !signal.aborted) Live.reveal(img);
 }
 
 // czy to polecenie dla generatora? np. „wygeneruj kurczaka 3d”, „zrób mi zdjęcie kota”, także z literówką
@@ -443,7 +456,7 @@ function site(text) {
   return /(?<!\p{L})(chrom|przegl[aą]dark)/iu.test(text) && !/(?<!\p{L})(kod|program|skrypt|gr[aęy])/iu.test(text) ? '' : null;
 }
 
-async function browse(text, url) {
+async function browse(text, url, clear) {
   if (!['max', 'ultra'].includes(window.Konto?.plan())) return tell('Otwieranie stron w Chrome jest od planu Max.');
   const builtIn = window.chickenBrowser && window.chrome?.webview;  // stare okno i zwykła przeglądarka: Chrome
   const where = builtIn ? 'wbudowanej przeglądarce' : 'osobnym Chrome';
@@ -458,7 +471,7 @@ async function browse(text, url) {
     answer = r.error ? 'Błąd: ' + r.error : `Otworzyłem ${url || 'przeglądarkę'} w ${where}.`;
   } catch { answer = 'Błąd: Nie udało się otworzyć przeglądarki.'; }
   chat.messages.push({ role: 'user', content: text }, { role: 'assistant', content: answer });
-  $('#input').value = '';
+  clear();
   save(); draw();
 }
 
@@ -496,8 +509,10 @@ async function makeModels(text, box, signal, reply) {
     step.append(icon('play', button('Zagraj w minigrę', () => Gry.open())));
     box.replaceChildren(step);
     const stopLive = Live.start(step, m.kind);
+    signal.addEventListener('abort', cancel);
     try { made.push({ name: m.name, url: await Studio.generate(m.kind, m.prompt) }); job.state = 'done'; }
-    catch (e) { job.state = 'fail'; await tell(`Nie udało się wygenerować („${m.name}”): ${e.message}`); }
+    catch (e) { job.state = signal.aborted ? 'stop' : 'fail'; if (!signal.aborted) await tell(`Nie udało się wygenerować („${m.name}”): ${e.message}`); }
+    signal.removeEventListener('abort', cancel);
     stopLive();
     row.draw();
   }
@@ -566,16 +581,16 @@ function showSteps(box, steps) {
   }
 }
 
-async function agent(text) {
+async function agent(text, clear) {
   if (!current) { current = { title: text.slice(0, 40), mode, messages: [], tokens: 0 }; chats.unshift(current); }
   const chat = current;
   chat.messages.push({ role: 'user', content: text });
-  $('#input').value = '';
+  clear();
   draw();
   const reply = { role: 'assistant', content: '', steps: [], info: 'Agent' };
   const box = message(reply).children[0];
   busy = new AbortController();
-  $('#send').textContent = '■';
+  paintSend();
   const history = chat.messages.map(({ role, content }) => ({ role, content }));
   const paint = () => { box.replaceChildren(); showSteps(box, reply.steps); box.append(thinking(doing(text))); $('#log').scrollTop = $('#log').scrollHeight; };
   let tokens = 0, repeats = 0;
@@ -614,7 +629,6 @@ async function agent(text) {
     reply.content = e.name === 'AbortError' ? '(zatrzymano)' : 'Błąd: ' + e.message;
   }
   busy = null;
-  $('#send').textContent = '↑';
   if (tokens) { chat.tokens += tokens; reply.info += ' · ' + tokens + ' tokenów'; }
   chat.messages.push(reply);
   save(); draw();
@@ -622,17 +636,66 @@ async function agent(text) {
   rename(chat);
 }
 
-async function send() {
-  if (busy) return busy.abort();
+// generator obrazu przerywa pracę i oddaje to, co zdążył narysować
+function cancel() { post('api/stop', {}).catch(() => {}); }
+
+// przycisk: ■ zatrzymuje, a gdy w polu jest tekst, ↑ dodaje go do kolejki
+function paintSend() {
+  const stop = occupied() && !$('#input').value.trim();
+  $('#send').textContent = stop ? '■' : '↑';
+  $('#send').title = stop ? 'Zatrzymaj' : occupied() ? 'Dodaj do kolejki' : 'Wyślij';
+}
+
+function paintQueue() {
+  $('#queue').replaceChildren(...queue.map((text, i) => {
+    const row = el('div', 'queued'), drop = icon('close', button('', () => { queue.splice(i, 1); paintQueue(); }));
+    drop.title = 'Usuń z kolejki';
+    row.append(el('span', '', text), el('small', '', 'w kolejce'), drop);
+    return row;
+  }));
+}
+
+// jedna praca naraz; po niej model bierze następną wiadomość z kolejki
+async function work(job) {
+  working = true;
+  try { await job(); }
+  finally {
+    working = false;
+    busy = null;
+    const next = queue.shift();
+    paintQueue();
+    if (next !== undefined) work(() => send(next));
+    paintSend();
+  }
+}
+
+function submit() {
   const text = $('#input').value.trim();
+  if (!occupied()) return work(send);
+  if (!text) return busy?.abort();
+  queue.push(text);
+  $('#input').value = '';
+  grow();
+  paintQueue();
+  paintSend();
+}
+
+// queued: wiadomość z kolejki; pole tekstowe może już mieć następną, więc go nie ruszamy
+async function send(queued) {
+  const text = (queued ?? $('#input').value).trim();
   if (!text) return;
+  const clear = () => { if (queued === undefined && $('#input').value.trim() === text) $('#input').value = ''; };
   if (/(z )?innego (komputera|urz[aą]dzenia)/i.test(text) && await window.Projects?.fromOtherDevice()) return;
   const url = site(text);
-  if (url !== null) return browse(text, url);
+  if (url !== null) return browse(text, url, clear);
   const made = mode === 'chat' && intent(text);
-  if (made) return make(...made);
+  if (made) { clear(); return make(...made); }
   const limit = window.Konto?.blocked();
-  if (limit) { window.chickenSync?.(); return tell(limit + ' Poczekaj albo kup wyższy plan.'); }
+  if (limit) {
+    window.chickenSync?.();
+    if (!$('#input').value) $('#input').value = text;  // wiadomość z kolejki nie przepada
+    return tell(limit + ' Poczekaj albo kup wyższy plan.');
+  }
   // po wygenerowaniu „załóż mu skarpetkę” to poprawka, a „ok, dzięki” zwykła rozmowa
   const previous = mode === 'chat' && lastMade(current?.messages);
   if (previous) {
@@ -645,23 +708,23 @@ async function send() {
     const stopped = busy.signal.aborted;
     busy = null;
     if (stopped) return;
-    if (plan.akcja === 'zmiana') return make(plan.kind, text, false, plan);
+    if (plan.akcja === 'zmiana') { clear(); return make(plan.kind, text, false, plan); }
   }
   if (mode === 'code') {
     if (!folder && !current && await ask('W trybie Code mogę działać jak agent: czytać i zmieniać pliki w wybranym folderze. Wybrać folder?', 'Wybierz')) await chooseFolder();
-    if (folder) return agent(text);
+    if (folder) return agent(text, clear);
   }
   if (!current) { current = { title: text.slice(0, 40), mode, messages: [], tokens: 0 }; chats.unshift(current); }
   const chat = current;
   chat.messages.push({ role: 'user', content: text });
-  $('#input').value = '';
+  clear();
   draw();
   const reply = { role: 'assistant', content: '', info: '' };
   const body = message(reply), box = body.children[0];
   const think = thinking(doing(text));
   box.append(think);
   busy = new AbortController();
-  $('#send').textContent = '■';
+  paintSend();
   const stop = busy.signal;
   const flush = typer(box, reply, busy.signal);
   let use = mode, raw = '';
@@ -709,7 +772,6 @@ async function send() {
   const order = use === 'chat' && !stop.aborted && reply.content === '' && raw.match(/\[\[GENERUJ:\s*(obraz|muzyka|3d)\]\]\s*([^\n]*)/i);
   if (order) {
     busy = null;
-    $('#send').textContent = '↑';
     return make(order[1].toLowerCase(), order[2].trim() || text, true);
   }
   if (!reply.content) reply.content = raw;
@@ -718,7 +780,6 @@ async function send() {
     body.querySelector('.tasks')?.draw();
   }
   busy = null;
-  $('#send').textContent = '↑';
   chat.messages.push(reply);
   save();
   // bez draw(): przerysowanie całej rozmowy mignęłoby po płynnym pisaniu
@@ -776,19 +837,20 @@ async function needCoder() {
 $('#coding').addEventListener('change', needCoder);
 document.querySelector('[data-mode="code"]').addEventListener('click', needCoder);
 
-$('#send').onclick = send;
-$('#make-image').onclick = () => make('obraz');
-$('#make-music').onclick = () => make('muzyka');
-$('#make-3d').onclick = () => make('3d');
-$('#input').onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (!busy) send(); } };
-$('#new').onclick = () => { if (!busy) { current = null; closePanel(); draw(); $('#input').focus(); } };
+$('#send').onclick = submit;
+$('#make-image').onclick = () => { if (!occupied()) work(() => make('obraz')); };
+$('#make-music').onclick = () => { if (!occupied()) work(() => make('muzyka')); };
+$('#make-3d').onclick = () => { if (!occupied()) work(() => make('3d')); };
+$('#input').onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if ($('#input').value.trim()) submit(); } };
+$('#new').onclick = () => { if (!occupied()) { current = null; closePanel(); draw(); $('#input').focus(); } };
 $('#search').oninput = list;
 $('#menu').onclick = document.querySelector('[data-toggle-side]').onclick = () => $('#side').classList.toggle('hidden');
 $('#close').onclick = closePanel;
 $('#tab-view').onclick = () => showCode(false);
 $('#tab-code').onclick = () => showCode(true);
 $('#panel-copy').onclick = () => navigator.clipboard.writeText($('#panel pre').textContent);
-$('#input').oninput = grow;
+$('#input').oninput = () => { grow(); paintSend(); };
+setInterval(paintSend, 300);  // pole bywa czyszczone w trakcie pracy
 $('#search-btn').onclick = () => { $('#search').hidden = !$('#search').hidden; if ($('#search').hidden) { $('#search').value = ''; list(); } else $('#search').focus(); };
 $('#browser-btn').onclick = () => {
   if (!['max', 'ultra'].includes(window.Konto?.plan())) return tell('Przeglądarka jest od planu Max.');

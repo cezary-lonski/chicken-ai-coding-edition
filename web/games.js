@@ -496,18 +496,18 @@ function platformKey(s, x, y) {
   GAMES.find(q => q.name === 'Przez drogę').key(s, Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'ArrowRight' : 'ArrowLeft') : (dy > 0 ? 'ArrowDown' : 'ArrowUp'));
 }
 
-const dialog = document.querySelector('#games'), pick = document.querySelector('#game'), speed = document.querySelector('#speed');
-pick.append(new Option('losowa', 'random'), ...GAMES.map(q => new Option(q.name, q.name)));
-pick.value = localStorage.getItem('chicken-game') || 'random';
-if (!pick.value) pick.value = 'random';  // stary zapis miał numer gry
+const dialog = document.querySelector('#games'), pick = document.querySelector('#game-pick'), speed = document.querySelector('#speed');
+const gallery = document.querySelector('#gallery'), help = document.querySelector('#game-help');
+let chosen = localStorage.getItem('chicken-game') || 'random';
 speed.value = localStorage.getItem('chicken-speed') || '1';
 let game, state, frame, keys = {}, last = 0, acc = 0;
 const best = () => +localStorage.getItem('chicken-best-' + game.name) || 0;
 
 function start() {
-  game = GAMES.find(q => q.name === pick.value) || GAMES[rnd(GAMES.length)];
+  showGallery(false);
+  game = GAMES.find(q => q.name === chosen) || GAMES[rnd(GAMES.length)];
   state = { score: 0 }; game.init(state); keys = {}; parts = []; texts = []; shake = 0; acc = 0; last = performance.now();
-  document.querySelector('#game-help').textContent = game.name + ': ' + game.help;
+  help.textContent = game.name + ': ' + game.help;
   cancelAnimationFrame(frame);
   frame = requestAnimationFrame(loop);
   cv.focus();
@@ -548,11 +548,52 @@ function loop(now) {
   }
   frame = requestAnimationFrame(loop);
 }
-window.Gry = { open() { if (!dialog.open) { dialog.showModal(); start(); } }, names: () => GAMES.map(q => q.name) };
+// galeria: obrazek każdej gry to jej prawdziwa klatka, rysowana raz przy pierwszym otwarciu
+function thumb(q) {
+  const t = document.createElement('canvas'); t.width = 240; t.height = 160;
+  g.setTransform(2, 0, 0, 2, 0, 0); g.clearRect(0, 0, W, H);
+  if (q) {
+    const s = { score: 0 }; q.init(s);
+    for (let i = 0; i < 90 && !s.over; i++) { tick++; q.step(s, {}); }
+    q.draw(s);
+  } else {
+    rect(0, 0, W, H, '#fde8b0'); label('?', W / 2, H / 2, 200, '#e59a0c');
+  }
+  t.getContext('2d').drawImage(cv, 0, 0, 240, 160);
+  return t;
+}
+function tile(name, title, q) {
+  const b = document.createElement('button'); b.type = 'button'; b.dataset.game = name;
+  b.append(thumb(q), title);
+  b.onclick = () => { chosen = name; localStorage.setItem('chicken-game', name); start(); };
+  return b;
+}
+function showGallery(open) {
+  gallery.hidden = !open; cv.hidden = open;
+  pick.textContent = open ? 'Wróć do gry' : 'Wybierz mini grę';
+  if (!open) return;
+  cancelAnimationFrame(frame); keys = {};
+  help.textContent = `${GAMES.length} gier. Kliknij obrazek.`;
+  if (!gallery.childElementCount) gallery.append(tile('random', 'Losowa'), ...GAMES.map(q => tile(q.name, q.name, q)));
+  parts = []; texts = []; shake = 0;
+  for (const b of gallery.children) b.classList.toggle('on', b.dataset.game === chosen);
+  gallery.querySelector('.on')?.scrollIntoView({ block: 'nearest' });
+}
+window.Gry = {
+  open() { if (!dialog.open) { dialog.showModal(); start(); } },
+  names: () => GAMES.map(q => q.name),
+  all: () => GAMES,
+  add(more) {  // gry z games2.js
+    GAMES.push(...more);
+    gallery.replaceChildren();
+  }
+};
+// narzędzia dla kolejnych gier
+window.GryKit = { W, H, TAU, g, rnd, clamp, hit, oval, rect, tri, line, label, shadow, bird, egg, corn, fox, sky, burst, pop, boom, hearts, tick: () => tick };
 document.querySelector('#games-btn').onclick = () => Gry.open();
 document.querySelector('#games-close').onclick = () => dialog.close();
 dialog.onclose = () => cancelAnimationFrame(frame);
-pick.onchange = () => { localStorage.setItem('chicken-game', pick.value); start(); };
+pick.onclick = () => gallery.hidden ? showGallery(true) : start();
 speed.onchange = () => { localStorage.setItem('chicken-speed', speed.value); cv.focus(); };
 const WASD = { a: 'ArrowLeft', d: 'ArrowRight', w: 'ArrowUp', s: 'ArrowDown' };
 const name = e => WASD[e.key.toLowerCase()] || e.key;

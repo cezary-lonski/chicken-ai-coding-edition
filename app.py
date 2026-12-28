@@ -109,6 +109,26 @@ def vision(model, ask, fields, images=()):
     with urllib.request.urlopen(OLLAMA + "/api/generate", json.dumps(body).encode(), timeout=600) as r:
         return json.loads(json.load(r)["response"])
 
+# poprawka na starym obrazie umie tylko coś dodać albo przemalować; usunięcie czy nowa scena wymaga rysowania od zera
+ADDS = re.compile(r"\b(dodaj|dorysuj|za[lł][oó][zż]|za[lł]u[zż]|ubierz|daj (mu|jej|im)|pomaluj|przemaluj|kolor|niech (b[eę]dzie|ma))", re.I)
+REMOVES = re.compile(r"\b(bez|usu[nń]|wyrzu[cć]|zamiast|tylko|nie chc[eę]|t[lł][oae])\b", re.I)
+# „narysuj mu czapkę” odnosi się do poprzedniego, „zrób kurczaka na stole” to całkiem nowe zlecenie
+REFERS = re.compile(r"\b(mu|jej|im|go|teraz|jeszcze|te[zż]|tego|tym)\b", re.I)
+
+def positive(prompt):
+    """Generator obrazów nie rozumie przeczeń: „without a castle” rysuje zamek."""
+    return re.sub(r",?\s*\b(without|with no|no)\s+(an? |the |any )?[\w-]+", "", prompt, flags=re.I).strip(" ,.")
+
+def polish_prompt(prompt, asked):
+    """Poprawia to, na czym generator się wykłada. asked: prośba użytkownika razem z opisem."""
+    prompt = positive(prompt)
+    # „chicken on a table” rysuje obiad, nawet z „live”; kura (hen) wychodzi jako ptak
+    if not re.search(r"pieczon|upiecz|sma[zż]|ros[oó][lł]|obiad|jedzen|potraw|nugget", asked, re.I):
+        prompt = re.sub(r"\b(live )?chicken\b", "hen bird with feathers", prompt, flags=re.I)
+    if re.search(r"detal|szczeg[oó][lł]|dok[lł]adn|postaraj|przy[lł][oó][zż]", asked, re.I):
+        prompt += ", highly detailed, sharp focus"
+    return prompt
+
 def brief(text, kind=None, last=None):
     """Model czatu pisze zlecenie dla generatora: poprawia błędy, a przy poprawkach patrzy na poprzedni obraz.
     kind podany = na pewno generujemy; bez kind najpierw rozstrzyga, czy to w ogóle poprawka."""
@@ -116,6 +136,8 @@ def brief(text, kind=None, last=None):
     model = TALK["normalny"]  # jedyny nasz model, który widzi obrazy
     if model not in installed_models():
         return plain
+    if kind and not REFERS.search(text):
+        last = None
     change = False
     if last:  # osobne, krótkie pytanie: mały model źle robi obie rzeczy naraz
         ask = (f"Użytkownik dostał od asystenta {last['kind']}: „{last['opis']}”. Teraz pisze: „{text}”.\n"
@@ -137,8 +159,11 @@ def brief(text, kind=None, last=None):
         ask = ("Łączysz opis obrazka lub muzyki ze zmianą, o którą prosi użytkownik.\n"
                "Przykład. Było: pies na plaży. Zmiana: „daj mu okólary”. "
                'Wynik: {"opis": "pies w okularach na plaży", "prompt": "a dog wearing glasses on a beach"}\n'
+               "Przykład. Było: kot przed domem. Zmiana: „bez domu, na kanapie”. "
+               'Wynik: {"opis": "kot na kanapie", "prompt": "a cat on a sofa"}\n'
                "Przykład. Było: czerwony samochód w lesie. Zmiana: „teraz niech bedzie zima”. "
                'Wynik: {"opis": "czerwony samochód w zimowym lesie", "prompt": "a red car in a snowy winter forest"}\n'
+               "W prompt nigdy nie pisz, czego ma nie być; usunięte rzeczy po prostu pomiń.\n"
                f"Teraz. Było: {last['opis']}." + (f" (Na obrazie widać: {seen})" if seen else "") + f" Zmiana: „{text}”. Wynik:")
     else:
         ask = ("Zamieniasz prośbę użytkownika na opis dla generatora: poprawiasz błędy, niczego nie dodajesz.\n"
@@ -146,10 +171,16 @@ def brief(text, kind=None, last=None):
                'Wynik: {"opis": "pies na plaży", "prompt": "a dog on a beach"}\n'
                "Przykład. Prośba: „skąponuj spokojną melodie na pianinie”. "
                'Wynik: {"opis": "spokojna melodia na pianinie", "prompt": "calm, piano, slow melody"}\n'
+               "Przykład. Prośba: „kota bez domu na krześle, postaraj sie”. "
+               'Wynik: {"opis": "kot na krześle", "prompt": "a cat on a chair"}\n'
+               "Przykład. Prośba: „piesa siedzącego na dachu”. "
+               'Wynik: {"opis": "pies siedzący na dachu", "prompt": "a dog sitting on a roof"}\n'
                f"Teraz. Prośba: „{text}”. Wynik:")
     found = vision(model, ask, {"opis": {"type": "string"}, "prompt": {"type": "string"}})
-    return {"akcja": "zmiana" if change else "nowy", "opis": str(found["opis"]).strip().rstrip(".")[:400] or text,
-            "prompt": str(found["prompt"]).strip()[:500], "kind": kind}
+    return {"akcja": "zmiana" if change else "nowy",
+            "baza": change and bool(ADDS.search(text)) and not REMOVES.search(text), "opis": str(found["opis"]).strip().rstrip(".")[:400] or text,
+            "prompt": polish_prompt(str(found["prompt"]), f"{text} {found['opis']}")[:500] if kind != "muzyka" else str(found["prompt"]).strip()[:500],
+            "kind": kind}
 
 # --- agent w trybie Code: pracuje tylko w folderze wybranym w okienku systemowym
 FOLDER_FILE = os.path.join(os.path.dirname(WEB), "folder.txt")
@@ -497,6 +528,9 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.json({})
             except Exception as e:
                 return self.json({"error": str(e)})
+        if self.path == "/api/stop":
+            studio.cancel()
+            return self.json({})
         if self.path == "/api/studio/install":
             studio.start_install()
             return self.json(studio.status())

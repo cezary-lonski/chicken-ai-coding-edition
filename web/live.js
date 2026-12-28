@@ -30,7 +30,7 @@ function start(box, kind) {
         if (done) break;
         p = Math.max(p, part(s, kind));  // procent nigdy się nie cofa
         bar.value = p;
-        label.textContent = `${s.stage} · ${Math.floor(p * 100)}%`;
+        label.textContent = `${s.stage || 'Zaczynam…'} · ${Math.floor(p * 100)}%`;
         const src = kind === 'obraz' ? s.preview : s.source;
         if (src && picture.getAttribute('src') !== src) { picture.src = src; if (kind !== 'obraz' && picture.hidden) { picture.hidden = false; picture.onload = () => { picture.onload = null; show(); }; } }
       } catch { /* podgląd to dodatek, generowanie idzie dalej */ }

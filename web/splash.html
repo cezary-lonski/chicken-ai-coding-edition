@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="pl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Chicken AI</title>
+<!-- ekran startowy okna: działa bez serwera, bo pokazuje się w trakcie aktualizacji -->
+<style>
+body { margin: 0; height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; background: #fdf3e6; color: #3b2f22; font: 18px "Segoe UI", sans-serif; text-align: center; overflow: hidden; user-select: none }
+.ring { position: relative; width: 132px; height: 132px }
+.ring::before { content: ""; position: absolute; inset: 0; border-radius: 50%; border: 5px solid #eaddc3; border-top-color: #e08a1e; animation: spin 1s linear infinite }
+.ring img { position: absolute; inset: 22px; width: 88px; height: 88px; object-fit: contain; animation: hop 1.2s ease-in-out infinite }
+h1 { margin: 0; font-size: 22px; font-weight: 600; animation: in .4s ease }
+p { margin: 0; min-height: 1.4em; font-size: 15px; opacity: .65 }
+.bar { width: min(320px, 70vw); height: 10px; border-radius: 5px; background: #eaddc3; overflow: hidden; visibility: hidden }
+.bar i { display: block; height: 100%; width: 0; border-radius: 5px; background: repeating-linear-gradient(45deg, #e08a1e 0 10px, #f0a53f 10px 20px); background-size: 28px 28px; transition: width .3s; animation: stripes .7s linear infinite }
+.install .bar { visibility: visible }
+.done .ring::before { animation: none; border-color: #4f9d55 }
+.done .ring img { animation: pop .5s ease }
+.done .bar i { background: #4f9d55 }
+@keyframes spin { to { transform: rotate(360deg) } }
+@keyframes hop { 50% { transform: translateY(-9px) rotate(-6deg) } }
+@keyframes stripes { to { background-position: 28px 0 } }
+@keyframes pop { 50% { transform: scale(1.18) } }
+@keyframes in { from { opacity: 0; transform: translateY(8px) } }
+@media (prefers-reduced-motion: reduce) { * { animation-duration: 4s !important } }
+</style></head>
+<body>
+<div class="ring"><img src="img/logo_t.png" alt=""></div>
+<h1 id="title">Sprawdzam aktualizacje…</h1>
+<div class="bar"><i id="fill"></i></div>
+<p id="note" aria-live="polite"></p>
+<script>
+// stan: "check", "install" albo "done"
+function show(state, title, note, percent) {
+  document.body.className = state;
+  const h = document.getElementById('title');
+  if (h.textContent !== title) {  // nowy napis wjeżdża od dołu
+    h.textContent = title;
+    h.style.animation = 'none';
+    h.offsetWidth;
+    h.style.animation = '';
+  }
+  document.getElementById('note').textContent = note || '';
+  document.getElementById('fill').style.width = (percent || 0) + '%';
+}
+</script>
+</body></html>

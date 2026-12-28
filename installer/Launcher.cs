@@ -19,6 +19,7 @@ class ChickenAI : Form
     readonly WebView2 view = new WebView2 { Dock = DockStyle.Fill };
     readonly Label info = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, Font = new Font("Segoe UI", 14) };
     bool started, saving, saved;
+    string newVersion;  // ustawione, gdy updater znalazł nowsze wydanie
     // wbudowana przeglądarka: panel z prawej, z osobnym profilem (bez kont i haseł użytkownika)
     readonly Panel pane = new Panel { Dock = DockStyle.Right, Visible = false };
     readonly Splitter splitter = new Splitter { Dock = DockStyle.Right, Width = 6, Visible = false, BackColor = Color.FromArgb(228, 218, 195) };
@@ -39,7 +40,7 @@ class ChickenAI : Form
         MinimumSize = new Size(700, 500);
         StartPosition = FormStartPosition.CenterScreen;
         BackColor = Color.FromArgb(253, 243, 230);
-        info.Text = "🐔 Sprawdzam aktualizacje…";
+        info.Text = "Sprawdzam aktualizacje…";
         Controls.Add(info);
         Shown += async (s, e) => await Start();
         // usypianie: Windows daje tylko chwilę, więc reszta dośle się po obudzeniu
@@ -82,7 +83,41 @@ class ChickenAI : Form
         catch (WebException) { return null; }
     }
 
-    static Process Python(string args)
+    // linijki z updater.py: NEW wersja, PERCENT liczba, DONE wersja, FAIL
+    void Progress(string line)
+    {
+        var words = (line ?? "").Split(' ');
+        int percent;
+        if (words[0] == "NEW" && words.Length > 1)
+        {
+            newVersion = words[1] + " beta";
+            Splash("install", "Instaluję aktualizację " + newVersion, "Nie zamykaj aplikacji", 0);
+        }
+        else if (words[0] == "PERCENT" && words.Length > 1 && int.TryParse(words[1], out percent))
+            Splash("install", "Instaluję aktualizację " + newVersion, percent + "%", percent);
+        else if (words[0] == "DONE")
+            Splash("done", "Zainstalowano " + newVersion, "", 100);
+        else if (words[0] == "FAIL" && newVersion != null)
+            Splash("check", "Nie udało się zainstalować aktualizacji", "Uruchamiam obecną wersję", 0);
+    }
+
+    // tytuł i opis nie mogą zawierać apostrofów: trafiają do skryptu strony
+    void Splash(string state, string title, string note, int percent)
+    {
+        if (IsDisposed) return;
+        try
+        {
+            BeginInvoke(new Action(() =>
+            {
+                info.Text = title;
+                if (view.CoreWebView2 != null)
+                    view.CoreWebView2.ExecuteScriptAsync("window.show && show('" + state + "', '" + title.Replace("'", "") + "', '" + note + "', " + percent + ")");
+            }));
+        }
+        catch (InvalidOperationException) { }  // okno właśnie się zamyka
+    }
+
+    static Process Python(string args, Action<string> output = null)
     {
         var exe = "pythonw.exe";
         for (int v = 313; v >= 310; v--)
@@ -90,7 +125,13 @@ class ChickenAI : Form
             var p = Path.Combine(Local, @"Programs\Python\Python" + v + @"\pythonw.exe");
             if (File.Exists(p)) { exe = p; break; }
         }
-        return Process.Start(new ProcessStartInfo(exe, args) { WorkingDirectory = Dir, UseShellExecute = false, CreateNoWindow = true });
+        var process = Process.Start(new ProcessStartInfo(exe, args) { WorkingDirectory = Dir, UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = output != null });
+        if (output != null)
+        {
+            process.OutputDataReceived += (s, e) => output(e.Data);
+            process.BeginOutputReadLine();
+        }
+        return process;
     }
 
     string Server()
@@ -101,8 +142,13 @@ class ChickenAI : Form
             for (int i = 0; i < 20 && Get("") != null; i++) Thread.Sleep(500);
             if (Get("") != null) return "W tle działa jeszcze stara wersja. Uruchom komputer ponownie i włącz aplikację.";
         }
-        using (var update = Python("updater.py"))
+        var clock = Stopwatch.StartNew();
+        using (var update = Python("updater.py", Progress))
             if (!update.WaitForExit(120000)) update.Kill();
+            else update.WaitForExit();  // doczytaj ostatnie linijki
+        // animacja nie może tylko mignąć, a "Zainstalowano" ma dać się przeczytać
+        Thread.Sleep(newVersion != null ? 1500 : (int)Math.Max(0, 1200 - clock.ElapsedMilliseconds));
+        Splash("check", "Uruchamiam Chicken AI…", "", 0);
         Python("app.py --no-window");
         started = true;
         for (int i = 0; i < 60; i++)
@@ -174,11 +220,18 @@ class ChickenAI : Form
     {
         try
         {
-            var problem = await Task.Run(() => Server());
-            if (problem != null) { info.Text = problem; return; }
             var env = await CoreWebView2Environment.CreateAsync(null, Path.Combine(Local, @"ChickenAICoding\okno"));
             Controls.Add(view);
             await view.EnsureCoreWebView2Async(env);
+            // ekran startowy z plików na dysku, zanim ruszy serwer
+            var loaded = new TaskCompletionSource<bool>();
+            view.CoreWebView2.NavigationCompleted += (s, e) => loaded.TrySetResult(e.IsSuccess);
+            view.CoreWebView2.SetVirtualHostNameToFolderMapping("chicken.splash", Path.Combine(Dir, "web"), CoreWebView2HostResourceAccessKind.Allow);
+            view.CoreWebView2.Navigate("https://chicken.splash/splash.html");
+            view.BringToFront();
+            await Task.WhenAny(loaded.Task, Task.Delay(5000));
+            var problem = await Task.Run(() => Server());
+            if (problem != null) { info.Text = problem; info.BringToFront(); return; }
             // linki na zewnątrz otwierają się w zwykłej przeglądarce
             view.CoreWebView2.NewWindowRequested += (s, e) =>
             {

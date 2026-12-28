@@ -41,6 +41,7 @@
   <section id="log"></section>
   <section id="page" hidden></section>
   <footer>
+    <div id="queue"></div>
     <div class="box">
       <textarea id="input" rows="1"></textarea>
       <div class="bar">
@@ -135,9 +136,10 @@
   <p id="account-msg" role="status"></p>
 </dialog>
 <dialog id="games" class="small">
-  <div><button id="games-close" title="Zamknij" data-ic="close"></button> Gra <select id="game"></select> Tempo <select id="speed"><option value="0.7">wolne</option><option value="1">normalne</option><option value="1.35">szybkie</option></select></div>
+  <div><button id="games-close" title="Zamknij" data-ic="close"></button> <button id="game-pick">Wybierz mini grę</button> Tempo <select id="speed"><option value="0.7">wolne</option><option value="1">normalne</option><option value="1.35">szybkie</option></select></div>
   <canvas id="canvas" width="480" height="320" tabindex="0"></canvas>
   <small id="game-help"></small>
+  <div id="gallery" hidden></div>
 </dialog>
 <dialog id="studio" class="small">
   <h2 data-ic="studio">Studio AI</h2>
@@ -151,6 +153,7 @@
 <script src="dialog.js"></script>
 <script src="studio.js"></script>
 <script src="games.js"></script>
+<script src="games2.js"></script>
 <script type="module" src="https://cdn.jsdelivr.net/npm/@google/model-viewer@4.0.0/dist/model-viewer.min.js"></script>
 <script src="anim.js"></script>
 <script src="live.js"></script>
