@@ -195,6 +195,33 @@ $('#project-form').onsubmit = async e => {
 };
 
 // ---------- strona Biblioteka ----------
+// duży podgląd; strzałkami przechodzi się po kolejnych plikach z listy
+let shown = [], at = 0;
+function preview(i) {
+  at = (i + shown.length) % shown.length;
+  const f = shown[at], url = 'media/' + f.name, is3d = f.name.endsWith('.glb'), isImage = /\.(png|jpg)$/.test(f.name);
+  const view = el(is3d ? 'model-viewer' : isImage ? 'img' : 'audio');
+  view.setAttribute('src', url);
+  if (is3d) { view.setAttribute('camera-controls', ''); view.setAttribute('auto-rotate', ''); } else if (!isImage) { view.controls = true; view.autoplay = true; }
+  const get = el('a', '', '⬇ Pobierz'); get.href = url; get.download = f.name;
+  const bar = el('div');
+  if (shown.length > 1) bar.append(button('‹ Poprzedni', () => preview(at - 1)), button('Następny ›', () => preview(at + 1)));
+  bar.append(el('small', '', new Date(f.time * 1000).toLocaleString('pl') + ' · ' + size(f.size)), get);
+  $('#preview-body').replaceChildren(view, bar);
+  if (!$('#preview').open) $('#preview').showModal();
+}
+$('#preview-close').onclick = () => $('#preview').close();
+$('#preview').onclose = () => $('#preview-body').replaceChildren();  // zatrzymuje muzykę
+$('#preview').onclick = e => { if (e.target === $('#preview')) $('#preview').close(); };
+$('#preview').onkeydown = e => { const step = { ArrowLeft: -1, ArrowRight: 1 }[e.key]; if (step && e.target.tagName !== 'AUDIO') preview(at + step); };
+// klik otwiera podgląd; przeciąganie (obracanie modelu) już nie
+function opens(element, i) {
+  let from;
+  element.classList.add('zoom');
+  element.onpointerdown = e => { from = [e.clientX, e.clientY]; };
+  element.onclick = e => { if (!from || Math.hypot(e.clientX - from[0], e.clientY - from[1]) < 6) preview(i); };
+}
+
 const KINDS = [['Wszystko', /./], ['Zdjęcia', /\.(png|jpg)$/], ['Modele 3D', /\.glb$/], ['Muzyka', /\.(flac|mp3|wav)$/]];
 let kind = 0;
 
@@ -208,6 +235,7 @@ async function showLibrary() {
   if (paid()) { await backupLibrary(files, cloud, t => note.textContent = t); }
   if (page().firstChild !== tabs) return;  // użytkownik przeszedł już gdzie indziej
   note.textContent = space(await info());
+  shown = files.filter(f => KINDS[kind][1].test(f.name));
   const local = new Set(files.map(f => f.name));
   for (const f of [...files, ...cloud.filter(c => !local.has(c.name))]) {
     if (!KINDS[kind][1].test(f.name)) continue;
@@ -224,7 +252,9 @@ async function showLibrary() {
       view.setAttribute('src', url);
       if (is3d) { view.setAttribute('camera-controls', ''); view.setAttribute('auto-rotate', ''); } else if (isImage) view.loading = 'lazy'; else view.controls = true;
       const get = el('a', '', '⬇ Pobierz'); get.href = url; get.download = f.name;
-      card.append(view, el('small', '', new Date(f.time * 1000).toLocaleString('pl') + ' · ' + size(f.size) + (cloud.some(c => c.name === f.name) ? ' · ☁' : '')), get);
+      const i = shown.indexOf(f);
+      if (is3d || isImage) opens(view, i);
+      card.append(view, ...(is3d || isImage ? [] : [button('⤢ Powiększ', () => preview(i))]), el('small', '', new Date(f.time * 1000).toLocaleString('pl') + ' · ' + size(f.size) + (cloud.some(c => c.name === f.name) ? ' · ☁' : '')), get);
     }
     grid.append(card);
   }

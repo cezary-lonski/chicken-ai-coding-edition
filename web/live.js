@@ -38,6 +38,13 @@ function shape(g, w, h, t, p) {
   g.globalAlpha = 1;
 }
 
+// ułamek całej pracy; 3D ma dwa etapy (obrazek, potem bryła). 100% dopiero gdy plik jest gotowy
+function part(s, kind) {
+  let p = s.max ? s.value / s.max : 0;
+  if (kind === '3d') p = s.stage.startsWith('Lepię') ? .25 + p * .75 : p * .25;
+  return Math.min(.99, p);
+}
+
 function start(box, kind) {
   const wrap = make('div', 'live'), label = make('div', '', 'Zaczynam…'), bar = make('progress', '');
   const picture = make('img', kind === 'obraz' ? 'preview' : 'source'), canvas = make('canvas', '');
@@ -62,9 +69,9 @@ function start(box, kind) {
       try {
         const s = await (await fetch('api/progress')).json();
         if (done) break;
-        p = s.max ? s.value / s.max : 0;
+        p = Math.max(p, part(s, kind));  // procent nigdy się nie cofa
         bar.value = p;
-        label.textContent = s.stage + (s.max ? ` · krok ${s.value} z ${s.max}` : '…');
+        label.textContent = `${s.stage} · ${Math.floor(p * 100)}%`;
         const src = kind === 'obraz' ? s.preview : s.source;
         if (src && picture.getAttribute('src') !== src) { picture.src = src; if (picture.hidden) { picture.hidden = false; picture.onload = () => { picture.onload = null; show(); }; } }
       } catch { /* podgląd to dodatek, generowanie idzie dalej */ }
@@ -120,5 +127,5 @@ async function wave(audio) {
   } catch { canvas.remove(); }
 }
 
-window.Live = { start, reveal, wave };
+window.Live = { start, part, reveal, wave };
 })();

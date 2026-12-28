@@ -310,7 +310,7 @@ function cards(tasks) {
     icon.innerHTML = `<svg viewBox="0 0 24 24">${ICONS[t.kind]}</svg>`;  // tylko stałe ikony powyżej
     fill.style.width = (t.state === 'done' ? 100 : Math.round(t.p * 100)) + '%';
     bar.append(fill);
-    foot.append(el('span', 'dot', t.state === 'done' ? '✓' : ''), el('span', '', STATES[t.state]));
+    foot.append(el('span', 'dot', t.state === 'done' ? '✓' : ''), el('span', 'state', STATES[t.state] + (t.state === 'run' && t.kind !== 'kod' ? ` ${Math.floor(t.p * 100)}%` : '')));
     card.append(icon, el('strong', '', t.title), el('small', '', t.sub), foot, bar);
     return card;
   }));
@@ -323,20 +323,25 @@ async function follow(row, t) {
   while (t.state === 'run') {
     try {
       const s = await (await fetch('api/progress')).json();
-      if (s.max && t.state === 'run') { t.p = s.value / s.max; const fill = row.querySelector('.run em'); if (fill) fill.style.width = t.p * 100 + '%'; }
+      if (t.state === 'run') {
+        t.p = Math.max(t.p, Live.part(s, t.kind));
+        const fill = row.querySelector('.run em'), text = row.querySelector('.run .state');
+        if (fill) fill.style.width = t.p * 100 + '%';
+        if (text && t.kind !== 'kod') text.textContent = `${STATES.run} ${Math.floor(t.p * 100)}%`;
+      }
     } catch { /* pasek to dodatek */ }
     await new Promise(r => setTimeout(r, 500));
   }
 }
 
-async function make(kind, prompt) {
+// ordered: zlecił to model czatu, więc wiadomość użytkownika już jest w rozmowie
+async function make(kind, prompt, ordered) {
   if (busy) return;
   const text = (prompt || $('#input').value).trim();
   if (!text) return tell('Napisz w polu, co mam zrobić.');
   if (!current) { current = { title: text.slice(0, 40), mode, messages: [], tokens: 0 }; chats.unshift(current); }
   const chat = current;
-  chat.messages.push({ role: 'user', content: text });
-  $('#input').value = '';
+  if (!ordered) { chat.messages.push({ role: 'user', content: text }); $('#input').value = ''; }
   draw();
   const body = message({ role: 'assistant', content: '' });
   const wait = el('div', 'wait');
@@ -348,7 +353,7 @@ async function make(kind, prompt) {
   const row = cards([job]);
   body.append(row);
   follow(row, job);
-  const reply = { role: 'assistant', content: '', tasks: [job] };
+  const reply = { role: 'assistant', content: '', tasks: [job], ask: text, kind };
   try {
     reply.media = await Studio.generate(kind, text);
     reply.content = { obraz: 'Gotowy obraz:', muzyka: 'Gotowa muzyka:', '3d': 'Gotowy model 3D:' }[kind];
@@ -363,17 +368,34 @@ async function make(kind, prompt) {
   if (reply.media?.endsWith('.png') && img) Live.reveal(img);
 }
 
-// czy to polecenie dla generatora? np. „wygeneruj kurczaka 3d”, „zrób mi zdjęcie kota”
+// czy to polecenie dla generatora? np. „wygeneruj kurczaka 3d”, „zrób mi zdjęcie kota”, także z literówką
+const VERBS = ['wygeneruj', 'generuj', 'narysuj', 'namaluj', 'skomponuj', 'stwórz', 'utwórz', 'zrób'];
+// czy słowa różnią się najwyżej jedną literówką (brak, nadmiar, zła lub przestawiona litera)
+function close(a, b) {
+  if (a === b) return true;
+  let i = 0;
+  while (i < a.length && a[i] === b[i]) i++;
+  const rest = (x, y) => a.slice(i + x) === b.slice(i + y);
+  return rest(1, 0) || rest(0, 1) || rest(1, 1) || (a[i] === b[i + 1] && a[i + 1] === b[i] && rest(2, 2));
+}
 function intent(text) {
   const slash = text.match(/^\/(obraz|muzyk\S*|3d)\s+(.+)/is);
   if (slash) return [{ obraz: 'obraz', '3d': '3d' }[slash[1].toLowerCase()] || 'muzyka', slash[2]];
-  const m = text.match(/^\s*(?:(?:proszę|prosze|hej|a teraz|teraz)[\s,]+)?(wygeneruj|wygenerój|generuj|narysuj|namaluj|skomponuj|stwórz|stworz|utwórz|zrób|zrob)(?!\p{L})\s*(?:(?:mi|nam)\s+)?(.+)/isu);
+  const m = text.match(/^\s*(?:(?:proszę|prosze|hej|a teraz|teraz)[\s,]+)?(\p{L}+)\s+(?:(?:mi|nam)\s+)?(.+)/isu);
   if (!m) return null;
-  const [, verb, rest] = m, has = re => re.test(rest);
+  const word = m[1].toLowerCase(), rest = m[2], has = re => re.test(rest);
+  const plain = t => t.replace(/ó/g, 'o');
+  const verb = VERBS.find(v => plain(v) === plain(word)) || (word.length > 5 ? VERBS.find(v => v.length > 5 && close(word, v)) : null);
+  if (!verb) return null;
+  // „muzykę do gry” to muzyka, nie gra
+  const first = rest.match(/^(muzyk|piosenk|melodi)|^(obraz|zdj[eę]ci|grafik|rysun|fotk|tapet|logo)/iu);
+  if (first) return [first[1] ? 'muzyka' : 'obraz', rest];
   if (has(/(?<!\p{L})(gr[aęyę]|gierk|stron|kod|program|skrypt|aplikacj|funkcj)/iu)) return null;  // to zadanie z kodu
   if (has(/(?<!\p{L})3\s?-?d(?!\p{L})/iu)) return ['3d', rest];
-  if (/skomponuj/i.test(verb) || has(/(?<!\p{L})(muzyk|piosenk|melodi|utw[oó]r)/iu)) return ['muzyka', rest];
-  if (/narysuj|namaluj/i.test(verb) || has(/(?<!\p{L})(obraz|zdj[eę]ci|zdi[eę]ci|grafik|rysun|fotk|tapet|logo)/iu)) return ['obraz', rest];
+  if (verb === 'skomponuj' || has(/(?<!\p{L})(muzyk|piosenk|melodi|utw[oó]r)/iu)) return ['muzyka', rest];
+  if (/narysuj|namaluj/.test(verb) || has(/(?<!\p{L})(obraz|zdj[eę]ci|zdi[eę]ci|grafik|rysun|fotk|tapet|logo)/iu)) return ['obraz', rest];
+  // samo „wygeneruj serce” to obrazek, chyba że chodzi o coś do czytania
+  if (/generuj/.test(verb) && !has(/(?<!\p{L})(tekst|wiersz|list|has[lł]|opis|histori|bajk|opowiada|e-?mail|wiadomo|pomys|tabel|odpowied|plan|nazw|zdani|liczb|quiz|przepis|dane|json|csv)/iu)) return ['obraz', rest];
   return null;
 }
 
@@ -592,8 +614,10 @@ async function send() {
   $('#send').textContent = '■';
   const stop = busy.signal;
   const flush = typer(box, reply, busy.signal);
+  let use = mode, raw = '';
   try {
-    let history = chat.messages.map(({ role, content }) => ({ role, content })), use = mode;
+    // wcześniejsze generowania model widzi jako swoje polecenia, więc wie, jak je wydawać
+    let history = chat.messages.map(m => ({ role: m.role, content: m.ask ? `[[GENERUJ:${m.kind}]] ${m.ask}` : m.content }));
     if (game3d(text, { messages: chat.messages.slice(0, -1) })) {
       reply.models = await makeModels(text, box, busy.signal, reply);
       if (reply.models.length) {
@@ -610,6 +634,7 @@ async function send() {
     if (!res.ok) throw new Error('Serwer odpowiedział ' + res.status);
     const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
     let buf = '';
+    raw = reply.content;
     for (;;) {
       const { value, done } = await reader.read();
       if (done) break;
@@ -619,7 +644,11 @@ async function send() {
         const d = JSON.parse(line);
         if (d.error) throw new Error(d.error);
         if (d.model) reply.info = $('#model').textContent = d.model;
-        if (d.text) reply.content += d.text;
+        if (d.text) {
+          raw += d.text;
+          // polecenia dla generatora nie pokazujemy użytkownikowi
+          reply.content = use === 'chat' && '[[GENERUJ'.startsWith(raw.trimStart().slice(0, 9)) ? '' : raw;
+        }
         if (d.tokens) { window.Konto?.addTokens(d.tokens); chat.tokens += d.tokens; reply.info += ' · ' + d.tokens + ' tokenów'; }
       }
     }
@@ -627,6 +656,13 @@ async function send() {
     reply.content += (reply.content ? '\n\n' : '') + (e.name === 'AbortError' ? '(zatrzymano)' : '⚠️ ' + e.message);
   }
   await flush();
+  const order = use === 'chat' && !stop.aborted && reply.content === '' && raw.match(/\[\[GENERUJ:\s*(obraz|muzyka|3d)\]\]\s*([^\n]*)/i);
+  if (order) {
+    busy = null;
+    $('#send').textContent = '↑';
+    return make(order[1].toLowerCase(), order[2].trim() || text, true);
+  }
+  if (!reply.content) reply.content = raw;
   if (reply.tasks) {  // karta kodu dostaje wynik
     reply.tasks.at(-1).state = busy.signal.aborted || !reply.content.includes('```') ? 'fail' : 'done';
     body.querySelector('.tasks')?.draw();

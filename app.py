@@ -14,7 +14,14 @@ BASE = ("Jesteś Chicken AI, rzeczowy i poważny asystent. Odpowiadaj po polsku,
         "Nie żartuj i nie używaj emoji, chyba że użytkownik o to poprosi. "
         "Jeśli prośba wymagałaby absurdalnie długiej odpowiedzi (np. liczenia do miliona), nie zaczynaj jej wypisywać: "
         "napisz krótko, że to się nie zmieści, i zaproponuj lepsze wyjście, np. krótki program. "
-        "Aplikacja sama otwiera strony, gdy użytkownik napisze np. „wejdź na example.com”.")
+        "Aplikacja sama otwiera strony, gdy użytkownik napisze np. „wejdź na example.com”. ")
+# model czatu sam zleca generowanie: aplikacja czyta to polecenie i uruchamia właściwy generator
+GEN_HINT = (" Masz generatory obrazów, muzyki i modeli 3D. Gdy użytkownik chce, żeby coś powstało jako obraz, rysunek, "
+            "zdjęcie, melodia albo model 3D (nawet z literówkami lub innymi słowami), nie odmawiaj i nie pisz kodu. "
+            "Odpowiedz wyłącznie jedną linią: [[GENERUJ:obraz]] opis, [[GENERUJ:muzyka]] opis albo [[GENERUJ:3d]] opis. "
+            "Przykład: „chcę zobaczyć smoka nad morzem” → [[GENERUJ:obraz]] smok lecący nad morzem. "
+            "W opisie napisz po polsku, co ma powstać, uwzględniając wcześniejszą rozmowę (np. „a teraz niebieskie”). "
+            "Na zwykłe pytania, prośby o tekst i o kod odpowiadaj normalnie, bez tego polecenia.")
 CODE_HINT = " Jesteś w trybie kodowania: dawaj kompletny, działający kod w blokach z nazwą języka. Gry i strony rób jako jeden plik HTML."
 
 # modele z listu: rozmowa wg effortu, kodowanie zawsze mądrym
@@ -297,6 +304,12 @@ def library_add(body):
             f.write(base64.b64decode(body["data"]))
     return {}
 
+def looping(text):
+    """Czy model kręci się w kółko: ostatnie 6 linii wystąpiło już co najmniej trzy razy."""
+    lines = [line for line in text.split("\n")[:-1] if line.strip()]
+    block = "\n".join(lines[-6:])
+    return len(lines) > 18 and len(block) > 80 and "\n".join(lines).count(block) >= 3
+
 class Handler(SimpleHTTPRequestHandler):
     def __init__(self, *a, **k):
         super().__init__(*a, directory=WEB, **k)
@@ -441,18 +454,20 @@ class Handler(SimpleHTTPRequestHandler):
         try:
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             model = pick(body.get("mode"), body.get("effort"), body.get("coding"))
-            system = BASE if body.get("mode") == "chat" else BASE + CODE_HINT
+            system = BASE + (GEN_HINT if body.get("mode") == "chat" else CODE_HINT)
             if not model:
                 return self.emit({"text": "Brakuje modelu do tego zadania. Uruchom instalator ChickenAICoding-Setup.exe."})
             self.emit({"model": model})
             # limit długości, żeby rozmowa nie utknęła na niekończącej się wyliczance
-            options = {"num_ctx": 8192, "num_predict": 3000 if body.get("mode") == "chat" else -1}
+            options = {"num_ctx": 8192, "num_predict": 3000 if body.get("mode") == "chat" else -1,
+                       "repeat_penalty": 1.1, "repeat_last_n": 256}
             payload = {"model": model, "stream": True, "options": options,
                        "messages": [{"role": "system", "content": system}]
                                    + body["messages"][-20:]}
             req = urllib.request.Request(OLLAMA + "/api/chat", json.dumps(payload).encode(),
                                          {"Content-Type": "application/json"})
             with urllib.request.urlopen(req, timeout=600) as r:
+                said, count = "", 0
                 for line in r:
                     d = json.loads(line)
                     if d.get("error"):
@@ -463,6 +478,11 @@ class Handler(SimpleHTTPRequestHandler):
                             out["text"] += "\n\n(Odpowiedź ucięta. Napisz „dalej”, jeśli mam kontynuować.)"
                         out["tokens"] = d.get("prompt_eval_count", 0) + d.get("eval_count", 0)
                     self.emit(out)
+                    said, count = said + out["text"], count + 1
+                    if count % 25 == 0 and looping(said):
+                        self.emit({"text": "\n\n(Zacząłem się powtarzać, więc przerwałem. Napisz prośbę trochę inaczej.)",
+                                   "tokens": count})
+                        break  # zamknięcie połączenia zatrzymuje model
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             pass  # użytkownik wcisnął Stop
         except Exception as e:

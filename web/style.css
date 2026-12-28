@@ -197,3 +197,9 @@ main.paging #log,main.paging footer{display:none}
 .card img{width:100%;aspect-ratio:1;object-fit:cover;border-radius:10px}.card model-viewer{height:200px}
 #project{width:400px}#project form{display:flex;flex-direction:column;gap:8px;text-align:left}
 #project input:not([type=radio]){border:1px solid var(--line);border-radius:10px;padding:8px 10px;background:var(--card)}
+.card .zoom{cursor:zoom-in}
+#preview{width:min(900px,94vw);border-radius:16px}#preview-close{float:right}
+#preview-body{clear:both;display:flex;flex-direction:column;align-items:center;gap:10px}
+#preview-body img{max-width:100%;max-height:72vh;border-radius:12px}
+#preview-body model-viewer{width:100%;height:72vh}#preview-body audio{width:100%}
+#preview-body>div{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:center}
