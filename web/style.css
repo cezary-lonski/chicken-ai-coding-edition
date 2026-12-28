@@ -153,7 +153,9 @@ model-viewer{width:100%;height:320px;background:var(--card);border-radius:12px}
 .live{display:flex;flex-direction:column;align-items:center;gap:8px;margin-bottom:10px}
 .live canvas,canvas.wave{width:100%;max-width:420px}
 .live progress{max-width:420px}
-.live img.preview{width:100%;max-width:420px;aspect-ratio:1;object-fit:cover;border-radius:12px;image-rendering:pixelated}
+.live img.preview{display:none}
+.live canvas.anim-obraz{border-radius:12px}
+.think.coding{flex-wrap:wrap}.think.coding canvas{width:100%;max-width:300px}
 .live img.source{width:96px;border-radius:10px}
 .msg .body canvas.made{width:100%;max-width:420px;border-radius:12px;display:block;margin-top:6px}
 canvas.wave{display:block;margin-top:6px;cursor:pointer}

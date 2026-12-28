@@ -90,7 +90,7 @@ function eggs() {
 function coding(code) {
   const e = el('div', 'think coding'), lines = code ? code.split('\n').length : 0;
   e.style.setProperty('--t', -performance.now() / 1000 + 's');  // przerysowanie nie cofa animacji
-  e.append(eggs(), el('span', 'shine', 'Koduję…'), el('small', '', lines > 1 ? lines + ' linii' : ''));
+  e.append(Anim.canvas('kod'), el('span', 'shine', 'Koduję…'), el('small', '', lines > 1 ? lines + ' linii' : ''));
   return e;
 }
 
