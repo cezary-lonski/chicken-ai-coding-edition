@@ -19,6 +19,12 @@ class ChickenAI : Form
     readonly WebView2 view = new WebView2 { Dock = DockStyle.Fill };
     readonly Label info = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, Font = new Font("Segoe UI", 14) };
     bool started;
+    // wbudowana przeglądarka: panel z prawej, z osobnym profilem (bez kont i haseł użytkownika)
+    readonly Panel pane = new Panel { Dock = DockStyle.Right, Visible = false };
+    readonly Splitter splitter = new Splitter { Dock = DockStyle.Right, Width = 6, Visible = false, BackColor = Color.FromArgb(228, 218, 195) };
+    readonly WebView2 site = new WebView2 { Dock = DockStyle.Fill };
+    readonly TextBox address = new TextBox { Dock = DockStyle.Fill, Font = new Font("Segoe UI", 11) };
+    Task siteReady;
 
     [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr window);
@@ -85,6 +91,63 @@ class ChickenAI : Form
         return "Aplikacja nie wystartowała. Uruchom instalator jeszcze raz.";
     }
 
+    static Button Tool(string text, DockStyle dock, Action click)
+    {
+        var b = new Button { Text = text, Dock = dock, Width = 40, FlatStyle = FlatStyle.Flat, Font = new Font("Segoe UI", 11) };
+        b.FlatAppearance.BorderSize = 0;
+        b.Click += (s, e) => click();
+        return b;
+    }
+
+    async Task PrepareSite()
+    {
+        var bar = new Panel { Dock = DockStyle.Top, Height = 40, Padding = new Padding(6), BackColor = Color.FromArgb(243, 237, 224) };
+        // ostatni dodany dokuje się pierwszy
+        bar.Controls.Add(address);
+        bar.Controls.Add(Tool("⟳", DockStyle.Left, () => site.CoreWebView2.Reload()));
+        bar.Controls.Add(Tool("→", DockStyle.Left, () => site.CoreWebView2.GoForward()));
+        bar.Controls.Add(Tool("←", DockStyle.Left, () => site.CoreWebView2.GoBack()));
+        bar.Controls.Add(Tool("✕", DockStyle.Right, () => ShowSite(false)));
+        pane.Controls.Add(site);
+        pane.Controls.Add(bar);
+        var env = await CoreWebView2Environment.CreateAsync(null, Path.Combine(Local, @"ChickenAICoding\przegladarka"));
+        await site.EnsureCoreWebView2Async(env);
+        var core = site.CoreWebView2;
+        core.NewWindowRequested += (s, e) => { e.Handled = true; Open(e.Uri); };
+        // strony z internetu nie mają czego szukać w samej aplikacji
+        core.NavigationStarting += (s, e) => { if (e.Uri.Contains("//127.0.0.1:8737") || e.Uri.Contains("//localhost:8737")) e.Cancel = true; };
+        core.SourceChanged += (s, e) => { address.Text = core.Source == "about:blank" ? "" : core.Source; };
+        address.KeyDown += (s, e) =>
+        {
+            if (e.KeyCode != Keys.Enter) return;
+            e.SuppressKeyPress = true;
+            var text = address.Text.Trim();
+            if (text.Length == 0) return;
+            if (!text.StartsWith("http://") && !text.StartsWith("https://"))
+                text = text.Contains(".") && !text.Contains(" ") ? "https://" + text : "https://duckduckgo.com/?q=" + Uri.EscapeDataString(text);
+            Open(text);
+        };
+    }
+
+    void ShowSite(bool show)
+    {
+        if (show && !pane.Visible) pane.Width = ClientSize.Width * 45 / 100;
+        pane.Visible = splitter.Visible = show;
+    }
+
+    void Open(string url)
+    {
+        if (url.StartsWith("https://") || url.StartsWith("http://")) site.CoreWebView2.Navigate(url);
+    }
+
+    async Task Browse(string url)
+    {
+        ShowSite(true);
+        if (siteReady == null) siteReady = PrepareSite();
+        await siteReady;
+        if (url.Length > 0) Open(url); else address.Focus();
+    }
+
     async Task Start()
     {
         try
@@ -100,6 +163,17 @@ class ChickenAI : Form
                 e.Handled = true;
                 if (e.Uri.StartsWith("https://") || e.Uri.StartsWith("http://")) Process.Start(e.Uri);
             };
+            // aplikacja wie, że to okno ma przeglądarkę, i tylko od niej przyjmuje prośby
+            await view.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync("window.chickenBrowser = true");
+            view.CoreWebView2.WebMessageReceived += async (s, e) =>
+            {
+                var message = e.TryGetWebMessageAsString();
+                if (!e.Source.StartsWith(Url) || !message.StartsWith("browser:")) return;
+                try { await Browse(message.Substring(8)); }
+                catch (Exception x) { MessageBox.Show(this, "Przeglądarka nie wystartowała: " + x.Message); }
+            };
+            Controls.Add(splitter);
+            Controls.Add(pane);
             view.CoreWebView2.Navigate(Url);
             view.BringToFront();
         }

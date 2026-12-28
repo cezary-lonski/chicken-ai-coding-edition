@@ -3,33 +3,79 @@
 <title>Chicken AI Programming</title><link rel="icon" href="img/chicken.ico"><link rel="stylesheet" href="style.css"></head>
 <body>
 <aside id="side">
-  <div class="brand"><img src="img/logo_t.png" alt=""><b>Chicken AI<span>Programming</span></b>
-    <div class="modes"><button data-mode="chat" title="Tryb chat">💬</button><button data-mode="code" title="Tryb code">&lt;/&gt;</button></div></div>
-  <button id="new" class="primary">+ New chat</button>
-  <input id="search" placeholder="🔍 Search chats">
+  <div class="brand"><img src="img/logo_t.png" alt=""><b>Chicken AI</b><button class="icon" data-toggle-side title="Zwiń panel">⇤</button></div>
+  <div class="modes"><button data-mode="chat">Chat</button><button data-mode="code">Code</button></div>
+  <button id="new"><i>＋</i>Nowa rozmowa</button>
+  <input id="search" placeholder="Szukaj rozmów">
+  <small class="label">Ostatnie</small>
   <nav id="chats"></nav>
-  <div class="plan"><div id="total"></div><div id="limits"><div class="ring" id="ring3h"><b></b><span>3 h</span></div><div class="ring" id="ringweek"><b></b><span>tydzień</span></div></div><button id="account-btn">👤 <span id="who">Gość</span></button></div>
+  <div class="plan">
+    <details class="menu" id="me-menu"><summary><i id="initial">G</i><span id="who">Gość</span><b>⌃</b></summary>
+      <div>
+        <small id="menu-name">Nie zalogowano</small>
+        <button id="settings-btn">⚙ <span>Ustawienia</span><small>Ctrl+,</small></button>
+        <button id="usage-btn">◔ <span>Użycie</span><small id="menu-usage"></small></button>
+        <button id="help-btn">❔ <span>Pomoc</span></button>
+        <hr>
+        <button id="upgrade-btn">⬆ <span>Ulepsz plan</span></button>
+        <button id="account-btn">👤 <span>Chicken Account</span></button>
+        <button id="signout-btn" hidden>↪ <span>Wyloguj</span></button>
+      </div>
+    </details>
+  </div>
 </aside>
 <main>
-  <header><button id="menu">☰</button><span id="title"></span><button id="games-btn">🎮 Minigry</button><button id="studio-btn">🎨 Studio</button><button id="phone-btn" title="Zlecenia z telefonu (plan Ultra)">📱 Telefon: wył.</button></header>
+  <header><button id="menu" class="icon" title="Pokaż lub ukryj panel">☰</button><span id="title"></span><button id="browser-btn" title="Wbudowana przeglądarka (od planu Max)">🌐 Przeglądarka</button></header>
   <section id="log"></section>
   <footer>
     <div class="box">
-      <textarea id="input" rows="2" placeholder="Message Chicken AI... Ask anything about code"></textarea>
+      <textarea id="input" rows="1"></textarea>
       <div class="bar">
-        <label class="only-chat">Effort <select id="effort"><option value="szybki">szybki</option><option value="normalny" selected>normalny</option><option value="madry">mądry</option></select></label>
-        <label class="only-code">⌨ Kod <select id="coding"><option value="szybki" selected>szybki</option><option value="madry">mądry</option></select><small id="pulling"></small></label>
-        <label>🖼 Graphic <select class="gen" id="graphic"><option>szybki</option><option>dokładny</option></select></label>
-        <label>♪ Music <select class="gen" id="music"><option>szybki</option><option>dokładny</option></select></label>
-        <label>⬡ 3D <select class="gen" id="three"><option>szybki</option><option>dokładny</option></select></label>
-        <button id="make-image" title="Wygeneruj obraz z opisu">🖼 Obraz</button><button id="make-music" title="Wygeneruj muzykę z opisu">♪ Muzyka</button><button id="make-3d" title="Wygeneruj model 3D z opisu">⬡ Zrób 3D</button><span id="model"></span>
-        <button id="send" class="primary" title="Wyślij">↑</button>
+        <details class="menu" id="plus"><summary class="icon" title="Dodaj">＋</summary>
+          <div>
+            <button id="make-image" title="Z opisu w polu">🖼 Utwórz obraz</button>
+            <button id="make-music" title="Z opisu w polu">♪ Utwórz muzykę</button>
+            <button id="make-3d" title="Z opisu w polu">⬡ Utwórz model 3D</button>
+          </div>
+        </details>
+        <button id="folder">📁 Wybierz folder</button>
+        <span id="model"></span>
+        <details class="menu right" id="picker"><summary></summary>
+          <div>
+            <div id="efforts"></div>
+            <hr>
+            <label>Obrazy <select class="gen" id="graphic"><option>szybki</option><option>dokładny</option></select></label>
+            <label>Muzyka <select class="gen" id="music"><option>szybki</option><option>dokładny</option></select></label>
+            <label>3D <select class="gen" id="three"><option>szybki</option><option>dokładny</option></select></label>
+            <select id="effort" hidden><option value="szybki">szybki</option><option value="normalny" selected>normalny</option><option value="madry">mądry</option></select>
+            <select id="coding" hidden><option value="szybki" selected>szybki</option><option value="madry">mądry</option></select>
+          </div>
+        </details>
+        <button id="send" title="Wyślij">↑</button>
       </div>
     </div>
-    <small>Chicken AI can make mistakes. Check important code before using it. · Enter wysyła, Shift+Enter nowa linia</small>
+    <small id="pulling"></small>
+    <div id="chips"></div>
+    <small class="note">Chicken AI może się mylić. Sprawdź ważny kod przed użyciem.</small>
   </footer>
 </main>
-<dialog id="preview"><button id="close">✕ Zamknij podgląd</button><iframe sandbox="allow-scripts"></iframe></dialog>
+<aside id="panel" hidden>
+  <header><b id="panel-title"></b><span class="seg"><button id="tab-view">Podgląd</button><button id="tab-code">Kod</button></span>
+    <button id="panel-copy">Kopiuj</button><a id="panel-get" download="chicken.html">Pobierz</a><button id="close" class="icon" title="Zamknij">✕</button></header>
+  <iframe sandbox="allow-scripts" title="Podgląd"></iframe><pre></pre>
+</aside>
+<dialog id="settings" class="small">
+  <h2>⚙ Ustawienia</h2>
+  <h3>Użycie <small id="plan-name"></small></h3>
+  <div class="usage" id="use3h"><div><b>Bieżąca sesja</b><span></span></div><progress max="100"></progress><small></small></div>
+  <div class="usage" id="useweek"><div><b>Limit tygodniowy</b><span></span></div><progress max="100"></progress><small></small></div>
+  <small id="total"></small>
+  <h3>Dodatki</h3>
+  <button id="studio-btn">🎨 Studio</button>
+  <button id="games-btn">🎮 Minigry</button>
+  <button id="phone-btn" title="Zlecenia z telefonu (plan Ultra)">📱 Telefon: wył.</button>
+  <button id="settings-close">Zamknij</button>
+</dialog>
 <dialog id="account" class="small">
   <button id="account-close">✕ Zamknij</button><h2>🐔 Chicken Account</h2>
   <form id="login-form">

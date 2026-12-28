@@ -72,6 +72,108 @@ def title(text, model):
         lines = json.load(r)["response"].strip().splitlines()
     return lines[0].strip(' "\'„”*#.')[:40] if lines else ""
 
+def assets(text, model):
+    """Jakie modele 3D przydadzą się w grze z polecenia użytkownika."""
+    if model not in OURS:
+        model = pick("code", None, "madry")
+    ask = ('A user wants a 3D game. List 1 to 3 physical objects worth making as 3D models (main character first). '
+           'Only solid objects that are visibly present and moving or collectable in the game. No meals, places, scenery, ground or ideas. '
+           'Reply with JSON only: {"models": [{"name": "one Polish word", "prompt": "short description of this single object"}]}'
+           '\n\nRequest: ' + text)
+    body = json.dumps({"model": model, "prompt": ask, "stream": False, "format": "json",
+                       "options": {"num_predict": 250, "temperature": 0.2}}).encode()
+    with urllib.request.urlopen(OLLAMA + "/api/generate", body, timeout=300) as r:
+        found = json.loads(json.load(r)["response"]).get("models", [])
+    return [{"name": str(m["name"])[:30], "prompt": str(m.get("prompt") or m["name"])[:200]}
+            for m in found if isinstance(m, dict) and m.get("name")][:3]
+
+# --- agent w trybie Code: pracuje tylko w folderze wybranym w okienku systemowym
+FOLDER_FILE = os.path.join(os.path.dirname(WEB), "folder.txt")
+AGENT = ("Jesteś Chicken AI Code, agentem programistycznym. Pracujesz w folderze użytkownika na Windows. "
+         "Odpowiadasz zawsze jednym krokiem w JSON: say (krótko po polsku, co robisz), action i pola tej akcji. "
+         "list: pliki w folderze. read: path. write: path i content (zawsze cały plik). run: command (PowerShell). "
+         "done: koniec, w say napisz wynik. Najpierw obejrzyj pliki, które chcesz zmienić. Nie udawaj, że coś zrobiłeś.")
+STEP = {"type": "object", "required": ["say", "action"], "properties": {
+    "say": {"type": "string"}, "action": {"enum": ["list", "read", "write", "run", "done"]},
+    "path": {"type": "string"}, "content": {"type": "string"}, "command": {"type": "string"}}}
+
+def folder():
+    try:
+        with open(FOLDER_FILE, encoding="utf-8") as f:
+            path = f.read().strip()
+        return path if os.path.isdir(path) else ""
+    except OSError:
+        return ""
+
+def too_wide(path):
+    """Dysk, katalog użytkownika i foldery systemowe to za dużo dla agenta."""
+    real = os.path.normcase(os.path.realpath(path))
+    home = os.path.normcase(os.path.expanduser("~"))
+    system = [os.path.normcase(os.environ.get(v, "")) for v in ("SystemRoot", "ProgramFiles", "ProgramFiles(x86)")]
+    return os.path.dirname(real) == real or home.startswith(real) or any(s and real.startswith(s) for s in system)
+
+def choose_folder():
+    script = ("Add-Type -AssemblyName System.Windows.Forms; [Console]::OutputEncoding=[Text.Encoding]::UTF8; "
+              "$d = New-Object System.Windows.Forms.FolderBrowserDialog; $d.Description = 'Folder dla agenta Chicken AI'; "
+              "$o = New-Object System.Windows.Forms.Form -Property @{TopMost=$true}; "
+              "if ($d.ShowDialog($o) -eq 'OK') { $d.SelectedPath }")
+    path = subprocess.run(["powershell", "-NoProfile", "-STA", "-Command", script], capture_output=True,
+                          encoding="utf-8", errors="replace", creationflags=subprocess.CREATE_NO_WINDOW).stdout.strip()
+    if path:
+        if too_wide(path):
+            raise ValueError("Wybierz folder projektu, nie cały dysk, katalog użytkownika ani folder systemu.")
+        with open(FOLDER_FILE, "w", encoding="utf-8") as f:
+            f.write(path)
+    return folder()
+
+def inside(root, path):
+    root = os.path.realpath(root)
+    full = os.path.realpath(os.path.join(root, path or "."))
+    if os.path.commonpath([os.path.normcase(root), os.path.normcase(full)]) != os.path.normcase(root):
+        raise ValueError("Ta ścieżka wychodzi poza folder agenta")
+    return full
+
+def tool(step):
+    root = folder()
+    if not root:
+        raise ValueError("Najpierw wybierz folder")
+    action = step.get("action")
+    if action == "list":
+        found = []
+        for base, dirs, files in os.walk(root):
+            dirs[:] = [d for d in dirs if d not in (".git", "node_modules", "__pycache__")]
+            found += [os.path.relpath(os.path.join(base, n), root) for n in files]
+            if len(found) > 200:
+                break
+        return "\n".join(found[:200]) or "(folder jest pusty)"
+    if action == "read":
+        with open(inside(root, step.get("path")), encoding="utf-8", errors="replace") as f:
+            text = f.read(12001)
+        return text[:12000] + ("\n(dalej ucięte)" if len(text) > 12000 else "")
+    if action == "write":
+        full = inside(root, step.get("path"))
+        os.makedirs(os.path.dirname(full), exist_ok=True)
+        with open(full, "w", encoding="utf-8", newline="\n") as f:
+            f.write(str(step.get("content", "")))
+        return "Zapisane."
+    if action == "run":
+        r = subprocess.run(["powershell", "-NoProfile", "-Command",
+                            "[Console]::OutputEncoding=[Text.Encoding]::UTF8; " + str(step.get("command", ""))],
+                           cwd=root, capture_output=True, encoding="utf-8", errors="replace", timeout=60,
+                           stdin=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW)
+        return f"kod {r.returncode}\n{(r.stdout + r.stderr)[-4000:]}"
+    raise ValueError("Nieznana akcja")
+
+def agent_step(messages, model):
+    if len(messages) > 20:
+        messages = messages[:1] + messages[-19:]  # zadanie zostaje, starsze kroki wypadają
+    payload = {"model": model, "stream": False, "format": STEP, "options": {"num_ctx": 8192, "temperature": 0.2},
+               "messages": [{"role": "system", "content": AGENT}] + messages}
+    req = urllib.request.Request(OLLAMA + "/api/chat", json.dumps(payload).encode(), {"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=1800) as r:
+        d = json.load(r)
+    return {"step": json.loads(d["message"]["content"]), "tokens": d.get("prompt_eval_count", 0) + d.get("eval_count", 0)}
+
 class Handler(SimpleHTTPRequestHandler):
     def __init__(self, *a, **k):
         super().__init__(*a, directory=WEB, **k)
@@ -94,6 +196,8 @@ class Handler(SimpleHTTPRequestHandler):
     def do_GET(self):
         if not self.local_only():
             return
+        if self.path == "/api/folder":
+            return self.json({"folder": folder()})
         if self.path == "/api/studio":
             return self.json(studio.status())
         if self.path == "/api/coder":
@@ -155,6 +259,28 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.json({"title": title(str(body["text"])[:600], body.get("model"))})
             except Exception as e:
                 return self.json({"error": str(e)})
+        if self.path in ("/api/folder", "/api/agent/step", "/api/agent/tool"):
+            try:
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                if self.path == "/api/folder":
+                    return self.json({"folder": choose_folder()})
+                if self.path == "/api/agent/tool":
+                    return self.json({"result": tool(body)})
+                if not folder():
+                    raise ValueError("Najpierw wybierz folder")
+                model = pick("code", None, body.get("coding"))
+                if not model:
+                    raise ValueError("Brakuje modelu do kodu")
+                return self.json(agent_step(body["messages"], model))
+            except Exception as e:
+                return self.json({"error": str(e)})
+        if self.path == "/api/assets":
+            try:
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                model = pick("code", None, body.get("coding"))
+                return self.json({"models": assets(str(body["text"])[:600], model)})
+            except Exception as e:
+                return self.json({"error": str(e)})
         if self.path == "/api/browser":
             try:
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -170,6 +296,7 @@ class Handler(SimpleHTTPRequestHandler):
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 if body.get("kind") not in ("obraz", "muzyka", "3d"):
                     raise ValueError("Nieznany rodzaj")
+                unload()  # modele tekstowe zwalniają kartę dla generatora
                 return self.json({"url": studio.generate(body["kind"], str(body["prompt"])[:500], bool(body.get("exact")))})
             except Exception as e:
                 return self.json({"error": str(e)})

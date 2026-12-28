@@ -16,6 +16,7 @@ const short = n => n === Infinity ? '∞' : n >= 1e6 ? +(n / 1e6).toFixed(1) + '
 
 window.Konto = {
   plan,
+  draw: () => draw(),
   db: () => db,
   addTokens(n) { localStorage.setItem(usageKey(), JSON.stringify([...usage(), [Date.now(), n]])); draw(); },
   blocked() {
@@ -26,18 +27,34 @@ window.Konto = {
   }
 };
 
-function ring(id, used, max) {
-  const e = $(id), part = Math.min(1, used / max);
-  e.style.setProperty('--p', used && part ? Math.max(part * 100, 3) : 0);  // małe zużycie też widać
-  e.firstChild.textContent = max === Infinity ? '∞' : used && part < .01 ? '<1%' : Math.floor(part * 100) + '%';
-  e.title = `Zużyte ${short(used)} z ${short(max)} tokenów`;
+const left = ms => {
+  const min = Math.max(1, Math.ceil(ms / 6e4)), d = Math.floor(min / 1440), h = Math.floor(min / 60) % 24;
+  return d ? `${d} d ${h} godz.` : h ? `${h} godz. ${min % 60} min` : `${min} min`;
+};
+
+// limity są kroczące: najstarsze zużycie zwalnia się pierwsze
+function bar(id, span, max) {
+  const e = $(id), list = usage().filter(u => u[0] > Date.now() - span), used = list.reduce((s, u) => s + u[1], 0);
+  const part = Math.min(100, used / max * 100);
+  if (id === '#use3h') $('#menu-usage').textContent = max === Infinity ? 'bez limitu' : Math.floor(part) + '%' + (list.length ? ' · za ' + left(list[0][0] + span - Date.now()) : '');
+  e.querySelector('span').textContent = max === Infinity ? 'bez limitu' : (used && part < 1 ? '<1' : Math.floor(part)) + '% wykorzystane';
+  e.querySelector('progress').value = used && part ? Math.max(part, 1) : 0;
+  e.querySelector('small').textContent = `${short(used)} z ${short(max)} tokenów` +
+    (list.length && max !== Infinity ? ` · zacznie się odnawiać za ${left(list[0][0] + span - Date.now())}` : '');
 }
 
 function draw() {
   const p = plan(), [h3, week] = PLANS[p];
-  $('#who').textContent = (profile ? profile.login : 'Gość') + ' · ' + p.toUpperCase() + ' Plan';
-  ring('#ring3h', sum(Date.now() - 3 * 36e5), h3);
-  ring('#ringweek', sum(0), week);
+  const name = profile ? profile.login : 'Gość';
+  $('#who').replaceChildren(name, Object.assign(document.createElement('small'), { textContent: 'Plan ' + p[0].toUpperCase() + p.slice(1) }));
+  $('#initial').textContent = name[0].toUpperCase();
+  $('#menu-name').textContent = profile ? name + '@chicken' : 'Nie zalogowano';
+  $('#signout-btn').hidden = !profile;
+  document.body.dataset.login = profile ? profile.login : '';
+  dispatchEvent(new Event('konto'));
+  bar('#use3h', 3 * 36e5, h3);
+  bar('#useweek', 7 * 864e5, week);
+  $('#plan-name').textContent = 'Plan ' + p[0].toUpperCase() + p.slice(1);
   const effort = $('#effort');
   if (p === 'free') effort.value = 'normalny';
   effort.disabled = p === 'free';

@@ -26,19 +26,71 @@ function render(box, text, born) {
     const lang = part.slice(0, Math.max(nl, 0)).trim() || 'kod';
     const code = part.slice(nl + 1).replace(/\n$/, '');
     if (born) { box.append(coding(code)); return; }  // w trakcie pisania kodu nie pokazujemy
+    if (lang.toLowerCase() === 'html') { box.append(artifact(code)); return; }
     const wrap = el('div', 'code'), head = el('div');
-    head.append(el('span', '', lang));
-    if (lang.toLowerCase() === 'html') head.append(button('▶ Podgląd', () => { const frame = $('#preview iframe'); frame.onload = () => frame.focus(); frame.srcdoc = code; $('#preview').showModal(); }));
-    head.append(button('Kopiuj', () => navigator.clipboard.writeText(code)));
+    head.append(el('span', '', lang), button('Kopiuj', () => navigator.clipboard.writeText(code)));
     wrap.append(head, el('pre', '', code));
     box.append(wrap);
   });
 }
 
+// strona lub gra: karta w rozmowie, a całość w panelu obok
+function artifact(code) {
+  const name = (code.match(/<title>([^<]{1,60})<\/title>/i)?.[1] || 'Strona HTML').trim();
+  const card = button('', () => openPanel(name, code)), label = el('span');
+  card.className = 'artifact';
+  label.append(el('b', '', name), el('small', '', 'Kliknij, aby otworzyć · HTML'));
+  card.append(el('i', '', '</>'), label);
+  return card;
+}
+
+// podgląd w piaskownicy nie sięga do aplikacji, więc modele 3D trafiają prosto do kodu strony
+async function inline(code) {
+  for (const found of new Set(code.match(/(?:\.?\/)?media\/[\w-]+\.(?:glb|png|jpg|flac|mp3|wav)/g) || [])) {
+    const res = await fetch(found.replace(/^\.?\//, ''));
+    if (!res.ok) continue;
+    const blob = await res.blob();
+    const data = await new Promise(done => { const r = new FileReader(); r.onload = () => done(r.result); r.readAsDataURL(blob); });
+    code = code.replaceAll(found, data);
+  }
+  return code;
+}
+
+let link = '';
+async function openPanel(name, source) {
+  const code = await inline(source), frame = $('#panel iframe');
+  frame.onload = () => frame.focus();  // gra od razu dostaje klawiaturę
+  frame.srcdoc = code;
+  $('#panel pre').textContent = source;
+  $('#panel-title').textContent = name;
+  URL.revokeObjectURL(link);
+  link = $('#panel-get').href = URL.createObjectURL(new Blob([code], { type: 'text/html' }));
+  showCode(false);
+  $('#panel').hidden = false;
+  document.body.classList.add('paneled');
+}
+function showCode(yes) {
+  $('#panel iframe').hidden = yes; $('#panel pre').hidden = !yes;
+  $('#tab-code').classList.toggle('on', yes); $('#tab-view').classList.toggle('on', !yes);
+}
+function closePanel() {
+  $('#panel').hidden = true;
+  $('#panel iframe').srcdoc = '';  // zatrzymuje grę
+  document.body.classList.remove('paneled');
+}
+
+// dwie animacje myślenia na zmianę: sprężyste jajka i karuzela
+let turn = 0;
+function eggs() {
+  const carousel = turn % 2 === 1, e = el('span', 'eggs ' + (carousel ? 'ring-eggs' : 'jump-eggs'));
+  for (let i = 0; i < (carousel ? 4 : 3); i++) e.append(el('b'));
+  return e;
+}
+
 function coding(code) {
   const e = el('div', 'think coding'), lines = code ? code.split('\n').length : 0;
   e.style.setProperty('--t', -performance.now() / 1000 + 's');  // przerysowanie nie cofa animacji
-  e.append(el('span', 'spin'), el('span', 'shine', 'Koduję…'), el('small', '', lines > 1 ? lines + ' linii' : ''));
+  e.append(eggs(), el('span', 'shine', 'Koduję…'), el('small', '', lines > 1 ? lines + ' linii' : ''));
   return e;
 }
 
@@ -83,7 +135,8 @@ function typer(box, reply, stop) {
 // znika sam, gdy pierwsze słowo odpowiedzi zastąpi zawartość ramki
 function thinking() {
   const e = el('div', 'think'), time = el('small'), t0 = Date.now();
-  e.append(el('span', 'spin'), el('span', 'shine', 'Myślę…'), time);
+  turn++;
+  e.append(eggs(), el('span', 'shine', 'Myślę…'), time);
   const timer = setInterval(() => {
     if (!e.isConnected) return clearInterval(timer);
     time.textContent = Math.round((Date.now() - t0) / 1000) + ' s';
@@ -91,14 +144,27 @@ function thinking() {
   return e;
 }
 
+function showModels(box, models) {
+  for (const made of models || []) {
+    const is3d = made.url.endsWith('.glb'), isImage = made.url.endsWith('.png');
+    const out = el(is3d ? 'model-viewer' : isImage ? 'img' : 'audio', is3d || isImage ? 'asset' : '');
+    out.setAttribute('src', made.url); out.title = made.name;
+    if (is3d) { out.setAttribute('camera-controls', ''); out.setAttribute('auto-rotate', ''); }
+    else if (isImage) out.alt = made.name; else out.controls = true;
+    box.append(out);
+  }
+}
+
 function message(m) {
   const row = el('div', 'msg' + (m.role === 'user' ? ' user' : ''));
   const body = el('div', 'body');
   if (m.role === 'user') body.textContent = m.content;
   else {
-    const img = el('img'); img.src = 'img/avatar_t.png'; img.alt = '';
     const content = el('div');
     render(content, m.content);
+    const steps = el('div');
+    showSteps(steps, m.steps);
+    content.prepend(...steps.children);
     if (m.media) {
       const isImage = m.media.endsWith('.png'), is3d = m.media.endsWith('.glb');
       const out = el(isImage ? 'img' : is3d ? 'model-viewer' : 'audio', isImage ? 'made' : '');
@@ -108,26 +174,84 @@ function message(m) {
       if (!isImage && !is3d) Live.wave(out);
       if (is3d) { const a = el('a', '', '⬇ Pobierz model 3D (.glb)'); a.href = m.media; a.download = 'kurczak.glb'; content.append(a); }
     }
-    body.append(el('b', '', 'Chicken AI'), content, el('div', 'meta', m.info || ''));
-    row.append(img);
+    showModels(content, m.models);
+    const foot = el('div', 'foot'), copy = button('⧉ Kopiuj', () => navigator.clipboard.writeText(m.content));
+    const again = button('↻ Jeszcze raz', () => retry(m));
+    again.className = 'again';
+    const img = el('img'); img.src = 'img/avatar_t.png'; img.alt = 'Chicken AI';
+    foot.append(img, copy, again, el('span', 'meta', m.info || ''));
+    body.append(content, ...(m.tasks ? [cards(m.tasks)] : []), foot);
   }
   row.append(body);
   $('#log').append(row);
   return body;
 }
 
+// ponawia ostatnią odpowiedź tekstową (przycisk widać tylko pod ostatnią)
+function retry(m) {
+  const list = current?.messages;
+  if (busy || !list || list.at(-1) !== m || m.media || list.at(-2)?.role !== 'user') return;
+  $('#input').value = list.at(-2).content;
+  list.splice(-2);
+  send();
+}
+
+function hello() {
+  if (mode === 'code') return 'Co dziś budujemy?';
+  const hour = new Date().getHours(), name = document.body.dataset.login;
+  return (hour >= 5 && hour < 18 ? 'Dzień dobry' : 'Dobry wieczór') + (name ? ', ' + name : '');
+}
+
+const CHIPS = {
+  chat: [['🖼 Obraz', 'narysuj '], ['♪ Muzyka', 'skomponuj '], ['⬡ Model 3D', 'wygeneruj 3d '], ['💡 Pomysł', 'Daj mi pomysł na ']],
+  code: [['🎮 Gra', 'Zrób w HTML grę, w której '], ['🌐 Strona', 'Zrób w HTML stronę o '], ['🐞 Popraw błąd', 'Popraw błąd w tym kodzie: '], ['📖 Wyjaśnij', 'Wyjaśnij ten kod: ']]
+};
+
 function draw() {
   $('#log').replaceChildren();
+  document.querySelector('main').classList.toggle('home', !current);
   if (current) current.messages.forEach(message);
   else {
-    const w = el('div', 'welcome'), img = el('img');
-    img.src = 'img/logo_t.png'; img.alt = '';
-    w.append(img, el('h2', '', mode === 'code' ? 'Co dziś kodujemy?' : 'Ko ko! W czym pomóc?'));
+    $('#model').textContent = '';
+    const w = el('div', 'welcome'), img = el('img'), h = el('h1', '', hello());
+    img.src = 'img/logo_t.png'; img.alt = ''; h.id = 'hello';
+    w.append(img, h);
     $('#log').append(w);
+    $('#chips').replaceChildren(...CHIPS[mode].map(([label, start]) => button(label, () => { $('#input').value = start; $('#input').focus(); grow(); })));
   }
-  $('#title').textContent = current ? current.title : 'Nowa rozmowa';
+  $('#input').placeholder = current ? 'Odpowiedz…' : mode === 'code' ? 'Opisz, co zbudować…' : 'Jak mogę pomóc?';
+  $('#title').textContent = current ? current.title : '';
   list();
+  grow();
   $('#log').scrollTop = $('#log').scrollHeight;
+}
+
+// pole rośnie razem z tekstem
+function grow() {
+  const t = $('#input');
+  t.style.height = 'auto';
+  t.style.height = Math.min(t.scrollHeight, 200) + 'px';
+}
+
+const LEVELS = {
+  effort: { szybki: ['Chicken Szybki', 'Krótkie, szybkie odpowiedzi'], normalny: ['Chicken Normalny', 'Na co dzień'], madry: ['Chicken Mądry', 'Trudne sprawy, wolniej'] },
+  coding: { szybki: ['Chicken Code Szybki', 'Coder 7B, do większości zadań'], madry: ['Chicken Code Mądry', 'Coder 14B, dużo wolniej'] }
+};
+function picker() {
+  const select = $(mode === 'code' ? '#coding' : '#effort');
+  $('#picker summary').textContent = LEVELS[select.id][select.value][0] + ' ▾';
+  $('#efforts').replaceChildren(...[...select.options].map(o => {
+    const [name, about] = LEVELS[select.id][o.value], b = button('', () => {
+      select.value = o.value;
+      select.dispatchEvent(new Event('change'));
+      $('#picker').open = false;
+    }), text = el('span');
+    b.disabled = select.disabled;
+    b.title = select.title;
+    text.append(el('b', '', name), el('small', '', about));
+    b.append(text, el('i', '', select.value === o.value ? '✓' : ''));
+    return b;
+  }));
 }
 
 function list() {
@@ -139,10 +263,10 @@ function list() {
       if (busy || !await ask('Usunąć rozmowę „' + c.title + '”?', 'Usuń') || busy) return;
       chats = chats.filter(x => x !== c); if (current === c) current = null; save(); draw();
     }));
-    d.onclick = () => { if (!busy) { current = c; draw(); } };
+    d.onclick = () => { if (!busy) { current = c; closePanel(); draw(); } };
     return d;
   }));
-  $('#total').textContent = chats.reduce((s, c) => s + (c.tokens || 0), 0).toLocaleString('pl') + ' tokenów';
+  $('#total').textContent = chats.reduce((s, c) => s + (c.tokens || 0), 0).toLocaleString('pl') + ' tok.';
 }
 
 function setMode(m) {
@@ -150,6 +274,8 @@ function setMode(m) {
   mode = m; localStorage.setItem('chicken-mode', m); current = null;
   document.querySelectorAll('[data-mode]').forEach(b => b.classList.toggle('on', b.dataset.mode === m));
   document.body.dataset.view = m;
+  closePanel();
+  picker();
   draw();
 }
 
@@ -163,6 +289,42 @@ async function rename(chat, model) {
     save(); list();
     if (current === chat) $('#title').textContent = chat.title;
   } catch { /* zostaje dotychczasowa nazwa */ }
+}
+
+// zadania jako karty: ikona, co robi, stan i pasek postępu
+const ICONS = {
+  obraz: '<rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="1.6"/><path d="M4 18l5-5 4 4 3-3 4 4"/>',
+  muzyka: '<path d="M9 18V6l11-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/>',
+  '3d': '<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9"/>',
+  kod: '<path d="M8 7l-5 5 5 5M16 7l5 5-5 5M14 4l-4 16"/>'
+};
+const STATES = { queue: 'W kolejce', wait: 'Oczekuje', run: 'Generowanie…', done: 'Gotowe', fail: 'Nie wyszło' };
+const task = (kind, title, sub, state = 'queue') => ({ kind, title, sub, state, p: 0 });
+
+function cards(tasks) {
+  const row = el('div', 'tasks');
+  row.draw = () => row.replaceChildren(...tasks.map(t => {
+    const card = el('div', 'task ' + t.state), icon = el('i'), foot = el('div'), bar = el('b', 'bar-line'), fill = el('em');
+    icon.innerHTML = `<svg viewBox="0 0 24 24">${ICONS[t.kind]}</svg>`;  // tylko stałe ikony powyżej
+    fill.style.width = (t.state === 'done' ? 100 : Math.round(t.p * 100)) + '%';
+    bar.append(fill);
+    foot.append(el('span', 'dot', t.state === 'done' ? '✓' : ''), el('span', '', STATES[t.state]));
+    card.append(icon, el('strong', '', t.title), el('small', '', t.sub), foot, bar);
+    return card;
+  }));
+  row.draw();
+  return row;
+}
+
+// przesuwa pasek karty w trakcie generowania
+async function follow(row, t) {
+  while (t.state === 'run') {
+    try {
+      const s = await (await fetch('api/progress')).json();
+      if (s.max && t.state === 'run') { t.p = s.value / s.max; const fill = row.querySelector('.run em'); if (fill) fill.style.width = t.p * 100 + '%'; }
+    } catch { /* pasek to dodatek */ }
+    await new Promise(r => setTimeout(r, 500));
+  }
 }
 
 async function make(kind, prompt) {
@@ -180,11 +342,16 @@ async function make(kind, prompt) {
   body.append(wait);
   const stopLive = Live.start(wait, kind);
   busy = new AbortController();
-  const reply = { role: 'assistant', content: '' };
+  const job = task(kind, { obraz: 'wygenerować obraz', muzyka: 'wygenerować muzykę', '3d': 'wygenerować model 3D' }[kind], text.slice(0, 40), 'run');
+  const row = cards([job]);
+  body.append(row);
+  follow(row, job);
+  const reply = { role: 'assistant', content: '', tasks: [job] };
   try {
     reply.media = await Studio.generate(kind, text);
     reply.content = { obraz: 'Gotowy obraz:', muzyka: 'Gotowa muzyka:', '3d': 'Gotowy model 3D:' }[kind];
   } catch (e) { reply.content = '⚠️ ' + e.message; }
+  job.state = reply.media ? 'done' : 'fail';
   stopLive();
   busy = null;
   chat.messages.push(reply);
@@ -218,17 +385,177 @@ function site(text) {
 
 async function browse(text, url) {
   if (!['max', 'ultra'].includes(window.Konto?.plan())) return tell('Otwieranie stron w Chrome jest od planu Max.');
-  if (!await ask(url ? `Otworzyć ${url} w osobnym Chrome (bez Twojego konta)?` : 'Otworzyć osobny Chrome (bez Twojego konta)?', 'Otwórz') || busy) return;
+  const builtIn = window.chickenBrowser && window.chrome?.webview;  // stare okno i zwykła przeglądarka: Chrome
+  const where = builtIn ? 'wbudowanej przeglądarce' : 'osobnym Chrome';
+  if (!await ask(url ? `Otworzyć ${url} w ${where} (bez Twojego konta)?` : `Otworzyć przeglądarkę (bez Twojego konta)?`, 'Otwórz') || busy) return;
   if (!current) { current = { title: text.slice(0, 40), mode, messages: [], tokens: 0 }; chats.unshift(current); }
   const chat = current;
   let answer;
   try {
-    const r = await (await fetch('api/browser', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url }) })).json();
-    answer = r.error ? '⚠️ ' + r.error : `Otworzyłem ${url || 'przeglądarkę'} w osobnym Chrome.`;
+    let r = {};
+    if (builtIn) builtIn.postMessage('browser:' + url);
+    else r = await post('api/browser', { url });
+    answer = r.error ? '⚠️ ' + r.error : `Otworzyłem ${url || 'przeglądarkę'} w ${where}.`;
   } catch { answer = '⚠️ Nie udało się otworzyć przeglądarki.'; }
   chat.messages.push({ role: 'user', content: text }, { role: 'assistant', content: answer });
   $('#input').value = '';
   save(); draw();
+}
+
+// „zrób grę 3D” → najpierw modele z generatora 3D, potem kod, który ich używa
+function game3d(text, chat) {
+  const before = chat.messages.map(m => m.content).join('\n');
+  return /(?<!\p{L})3\s?-?d(?!\p{L})/iu.test(text) && /(zr[oó]b|z[oó]b|stw[oó]rz|napisz|wygeneruj|zbuduj|chc[eę]|daj)/iu.test(text)
+    && (/(?<!\p{L})(gr[aęyę]|gierk)/iu.test(text) || before.includes('```html'))
+    && !/media\/[\w-]+\.glb/.test(before);  // modele już są
+}
+
+async function makeModels(text, box, signal, reply) {
+  if ((window.Konto?.plan() || 'free') === 'free') { await tell('Modele 3D są od planu Pro. Zrobię grę bez nich.'); return []; }
+  const wait = thinking();
+  wait.querySelector('.shine').textContent = 'Wybieram modele 3D…';
+  box.replaceChildren(wait);
+  const plan = await (await fetch('api/assets', { method: 'POST', headers: { 'Content-Type': 'application/json' }, signal, body: JSON.stringify({ text, coding: $('#coding').value }) })).json();
+  if (plan.error || !plan.models.length) return [];
+  const names = plan.models.map(m => m.name).join(', ');
+  if (!await ask(`Do gry wygeneruję: tło, muzykę i modele 3D (${names}). To potrwa kilka minut. Generować?`, 'Generuj')) return [];
+  const made = [];
+  const jobs = [
+    { kind: 'obraz', name: 'tło', prompt: 'video game background scenery, no characters, no text, for this game: ' + text, title: 'wygenerować obraz', sub: 'tło do gry' },
+    { kind: 'muzyka', name: 'muzyka', prompt: 'cheerful looping video game music for this game: ' + text, title: 'wygenerować muzykę', sub: 'ścieżka w tle' },
+    ...plan.models.map(m => ({ kind: '3d', name: m.name, prompt: m.prompt, title: 'wygenerować 3D: ' + m.name, sub: 'model do gry' }))];
+  reply.tasks = [...jobs.map(x => task(x.kind, x.title, x.sub)), task('kod', 'i złożyć wszystko w kod gry', 'integracja w projekcie', 'wait')];
+  const row = cards(reply.tasks);
+  box.after(row);
+  for (const [i, m] of jobs.entries()) {
+    if (signal.aborted) break;
+    const job = reply.tasks[i], step = el('div', 'wait');
+    job.state = 'run';
+    row.draw();
+    follow(row, job);
+    step.append(button('▶ Zagraj w minigrę', () => Gry.open()));
+    box.replaceChildren(step);
+    const stopLive = Live.start(step, m.kind);
+    try { made.push({ name: m.name, url: await Studio.generate(m.kind, m.prompt) }); job.state = 'done'; }
+    catch (e) { job.state = 'fail'; await tell(`Nie udało się wygenerować („${m.name}”): ${e.message}`); }
+    stopLive();
+    row.draw();
+  }
+  const code = reply.tasks.at(-1);
+  code.state = 'run';
+  row.draw();
+  return made;
+}
+
+// gotowy szkielet (scena, światła, klawisze, pętla), żeby mały model pisał tylko samą grę
+const with3d = assets => {
+  const models = assets.filter(a => a.url.endsWith('.glb'));
+  const picture = assets.find(a => a.url.endsWith('.png')), song = assets.find(a => /\.(flac|mp3|wav)$/.test(a.url));
+  const sky = picture ? `new THREE.TextureLoader().load('${picture.url}')` : 'new THREE.Color(0x87ceeb)';
+  const audio = song ? `\nconst music = new Audio('${song.url}'); music.loop = true; addEventListener('keydown', () => music.play(), { once: true });` : '';
+  return `
+
+W grze użyj gotowych modeli 3D: ${models.map(m => `'${m.url}' (${m.name})`).join(', ')}. Zwróć jeden plik HTML. Skopiuj ten szkielet i dopisz grę w oznaczonych miejscach: ruch strzałkami, zbieranie lub cel, punkty na ekranie. Nie używaj OrbitControls ani innych dodatków.
+<body style="margin:0"><div id="score" style="position:fixed;top:10px;left:10px;font:24px sans-serif"></div>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+async function model(url, size, color) {
+  const o = (await new GLTFLoader().loadAsync(url)).scene;
+  o.traverse(m => { if (m.isMesh) { m.geometry.computeVertexNormals(); m.material = new THREE.MeshStandardMaterial({ color }); } });
+  const box = new THREE.Box3().setFromObject(o), s = size / Math.max(...box.getSize(new THREE.Vector3()).toArray());
+  o.scale.setScalar(s);
+  o.position.copy(box.getCenter(new THREE.Vector3()).multiplyScalar(-s));
+  const group = new THREE.Group();
+  group.add(o);
+  return group;
+}
+const scene = new THREE.Scene(); scene.background = ${sky};${audio}
+const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.1, 100); camera.position.set(0, 8, 10); camera.lookAt(0, 0, 0);
+const renderer = new THREE.WebGLRenderer({ antialias: true }); renderer.setSize(innerWidth, innerHeight); document.body.append(renderer.domElement);
+scene.add(new THREE.HemisphereLight(0xffffff, 0x446622, 2));
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(20, 20), new THREE.MeshStandardMaterial({ color: 0x6ab04c })); ground.rotation.x = -Math.PI / 2; scene.add(ground);
+const keys = {}; onkeydown = e => keys[e.key] = true; onkeyup = e => keys[e.key] = false;
+// TU: wczytaj modele przez await model(adres, rozmiar, kolor), ustaw je i scene.add
+renderer.setAnimationLoop(() => {
+  // TU: ruch, kolizje (odległość position.distanceTo), punkty
+  renderer.render(scene, camera);
+});
+</script></body>`;
+};
+
+// Code jako agent: model czyta i zmienia pliki w wybranym folderze, zapis i polecenia po zgodzie
+let folder = '';
+const post = async (url, body, signal) => (await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal })).json();
+function showFolder() { $('#folder').textContent = '📁 ' + (folder ? folder.split(/[\\/]/).pop() : 'Wybierz folder'); $('#folder').title = folder || 'Folder, w którym pracuje agent'; }
+async function chooseFolder() {
+  const r = await post('api/folder', {});
+  if (r.error) await tell(r.error);
+  folder = r.folder || folder;
+  showFolder();
+}
+
+function showSteps(box, steps) {
+  for (const s of steps || []) {
+    const row = el('details', 'step');
+    row.append(el('summary', '', s.label), el('pre', '', s.detail));
+    box.append(row);
+  }
+}
+
+async function agent(text) {
+  if (!current) { current = { title: text.slice(0, 40), mode, messages: [], tokens: 0 }; chats.unshift(current); }
+  const chat = current;
+  chat.messages.push({ role: 'user', content: text });
+  $('#input').value = '';
+  draw();
+  const reply = { role: 'assistant', content: '', steps: [], info: 'Agent' };
+  const box = message(reply).children[0];
+  busy = new AbortController();
+  $('#send').textContent = '■';
+  const history = chat.messages.map(({ role, content }) => ({ role, content }));
+  const paint = () => { box.replaceChildren(); showSteps(box, reply.steps); box.append(thinking()); $('#log').scrollTop = $('#log').scrollHeight; };
+  let tokens = 0, repeats = 0;
+  const written = new Map();
+  try {
+    for (let i = 0; ; i++) {
+      if (i === 15) { reply.content = 'Zrobiłem 15 kroków i się zatrzymuję. Napisz „dalej”, jeśli mam kontynuować.'; break; }
+      paint();
+      const r = await post('api/agent/step', { messages: history, coding: $('#coding').value }, busy.signal);
+      if (r.error) throw new Error(r.error);
+      const s = r.step;
+      tokens += r.tokens;
+      window.Konto?.addTokens(r.tokens);
+      history.push({ role: 'assistant', content: JSON.stringify(s) });
+      if (s.action === 'done') { reply.content = s.say; break; }
+      if (s.action === 'write' && written.get(s.path) === s.content) {
+        if (++repeats === 2) { reply.content = s.say; break; }  // zapętlił się, kończymy
+        history.push({ role: 'user', content: 'Wynik:\nTen plik ma już dokładnie tę treść. Nie zapisuj go ponownie: uruchom go (run) albo zakończ (done).' });
+        continue;
+      }
+      let result, allowed = true;
+      if (s.action === 'write') allowed = await ask(`Zapisać plik ${s.path}?\n\n${String(s.content).split('\n').slice(0, 15).join('\n')}\n…`, 'Zapisz');
+      if (s.action === 'run') allowed = await ask(`Uruchomić polecenie w folderze?\n\n${s.command}`, 'Uruchom');
+      if (busy.signal.aborted) throw new DOMException('', 'AbortError');
+      if (allowed) {
+        const t = await post('api/agent/tool', s, busy.signal);
+        result = t.error ? 'Błąd: ' + t.error : t.result;
+        if (s.action === 'write' && !t.error) { written.set(s.path, s.content); result += ' Nie zapisuj tej samej treści ponownie: uruchom albo zakończ.'; }
+      } else result = 'Użytkownik się nie zgodził. Nie ponawiaj tego kroku.';
+      const what = { list: '📂 Przegląda folder', read: '📄 Czyta ' + s.path, write: '✏️ Zapisuje ' + s.path, run: '▶ ' + s.command }[s.action] || s.action;
+      reply.steps.push({ label: what + (allowed ? '' : ' (odrzucone)'), detail: result.slice(0, 3000) });
+      history.push({ role: 'user', content: 'Wynik:\n' + result });
+    }
+  } catch (e) {
+    reply.content = e.name === 'AbortError' ? '(zatrzymano)' : '⚠️ ' + e.message;
+  }
+  busy = null;
+  $('#send').textContent = '↑';
+  if (tokens) { chat.tokens += tokens; reply.info += ' · ' + tokens + ' tokenów'; }
+  chat.messages.push(reply);
+  save(); draw();
+  rename(chat);
 }
 
 async function send() {
@@ -241,22 +568,37 @@ async function send() {
   if (made) return make(...made);
   const limit = window.Konto?.blocked();
   if (limit) return tell(limit + ' Poczekaj albo kup wyższy plan.');
+  if (mode === 'code') {
+    if (!folder && !current && await ask('W trybie Code mogę działać jak agent: czytać i zmieniać pliki w wybranym folderze. Wybrać folder?', 'Wybierz')) await chooseFolder();
+    if (folder) return agent(text);
+  }
   if (!current) { current = { title: text.slice(0, 40), mode, messages: [], tokens: 0 }; chats.unshift(current); }
   const chat = current;
   chat.messages.push({ role: 'user', content: text });
   $('#input').value = '';
   draw();
   const reply = { role: 'assistant', content: '', info: '' };
-  const body = message(reply), box = body.children[1];
+  const body = message(reply), box = body.children[0];
   const think = thinking();
   box.append(think);
   busy = new AbortController();
   $('#send').textContent = '■';
+  const stop = busy.signal;
   const flush = typer(box, reply, busy.signal);
   try {
+    let history = chat.messages.map(({ role, content }) => ({ role, content })), use = mode;
+    if (game3d(text, { messages: chat.messages.slice(0, -1) })) {
+      reply.models = await makeModels(text, box, busy.signal, reply);
+      if (reply.models.length) {
+        history[history.length - 1].content += with3d(reply.models);
+        use = 'code';  // w Chat odpowiedź ma limit długości, gra musi być cała
+      }
+      box.replaceChildren(think);
+      if (busy.signal.aborted) throw new DOMException('', 'AbortError');
+    }
     const res = await fetch('api/chat', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: busy.signal,
-      body: JSON.stringify({ mode, effort: $('#effort').value, coding: $('#coding').value, messages: chat.messages.map(({ role, content }) => ({ role, content })) })
+      body: JSON.stringify({ mode: use, effort: $('#effort').value, coding: $('#coding').value, messages: history })
     });
     if (!res.ok) throw new Error('Serwer odpowiedział ' + res.status);
     const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
@@ -278,24 +620,37 @@ async function send() {
     reply.content += (reply.content ? '\n\n' : '') + (e.name === 'AbortError' ? '(zatrzymano)' : '⚠️ ' + e.message);
   }
   await flush();
+  if (reply.tasks) {  // karta kodu dostaje wynik
+    reply.tasks.at(-1).state = busy.signal.aborted || !reply.content.includes('```') ? 'fail' : 'done';
+    body.querySelector('.tasks')?.draw();
+  }
   busy = null;
   $('#send').textContent = '↑';
   chat.messages.push(reply);
   save();
   // bez draw(): przerysowanie całej rozmowy mignęłoby po płynnym pisaniu
   render(box, reply.content);
+  showModels(box, reply.models);
   body.querySelector('.meta').textContent = reply.info;
+  // message() dostało pustą odpowiedź, więc przyciski muszą dostać gotową
+  const [copy, again] = body.querySelectorAll('.foot button');
+  copy.onclick = () => navigator.clipboard.writeText(reply.content);
+  again.onclick = () => retry(reply);
+  if (!stop.aborted && current === chat) box.querySelector('.artifact')?.click();
   list();
   rename(chat, reply.info.split(' · ')[0]);  // ten sam model, żeby nie ładować drugiego
 }
 
 document.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => setMode(b.dataset.mode));
-document.querySelectorAll('.bar select').forEach(s => {
+document.querySelectorAll('.menu select').forEach(s => {
   s.value = localStorage.getItem('chicken-' + s.id) || s.value;
-  s.onchange = () => {
-    localStorage.setItem('chicken-' + s.id, s.value);
-  };
+  s.addEventListener('change', () => { localStorage.setItem('chicken-' + s.id, s.value); picker(); });
 });
+$('#picker').addEventListener('toggle', picker);
+// menu zamyka się po kliknięciu obok albo po wybraniu akcji
+document.addEventListener('click', e => document.querySelectorAll('.menu[open]').forEach(d => {
+  if (!d.contains(e.target) || e.target.closest('#plus button, #me-menu button')) d.open = false;
+}));
 // szybki kod potrzebuje osobnego modelu: pobranie dopiero po zgodzie
 let pulling = false;
 async function needCoder() {
@@ -333,10 +688,32 @@ $('#make-image').onclick = () => make('obraz');
 $('#make-music').onclick = () => make('muzyka');
 $('#make-3d').onclick = () => make('3d');
 $('#input').onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (!busy) send(); } };
-$('#new').onclick = () => { if (!busy) { current = null; draw(); $('#input').focus(); } };
+$('#new').onclick = () => { if (!busy) { current = null; closePanel(); draw(); $('#input').focus(); } };
 $('#search').oninput = list;
-$('#menu').onclick = () => $('#side').classList.toggle('hidden');
-$('#close').onclick = () => $('#preview').close();
-$('#preview').onclose = () => { $('#preview iframe').srcdoc = ''; };
+$('#menu').onclick = document.querySelector('[data-toggle-side]').onclick = () => $('#side').classList.toggle('hidden');
+$('#close').onclick = closePanel;
+$('#tab-view').onclick = () => showCode(false);
+$('#tab-code').onclick = () => showCode(true);
+$('#panel-copy').onclick = () => navigator.clipboard.writeText($('#panel pre').textContent);
+$('#input').oninput = grow;
+$('#browser-btn').onclick = () => {
+  if (!['max', 'ultra'].includes(window.Konto?.plan())) return tell('Przeglądarka jest od planu Max.');
+  if (window.chickenBrowser) window.chrome.webview.postMessage('browser:');
+  else tell('Wbudowana przeglądarka pojawi się po zamknięciu i ponownym otwarciu aplikacji.');
+};
+$('#folder').onclick = () => { if (!busy) chooseFolder(); };
+fetch('api/folder').then(r => r.json()).then(r => { folder = r.folder || ''; showFolder(); }).catch(showFolder);
+const openSettings = () => { window.Konto?.draw(); if (!$('#settings').open) $('#settings').showModal(); };
+$('#settings-btn').onclick = $('#usage-btn').onclick = openSettings;
+addEventListener('keydown', e => { if (e.ctrlKey && e.key === ',') { e.preventDefault(); openSettings(); } });
+$('#help-btn').onclick = () => tell('Enter wysyła, Shift+Enter robi nową linię, Ctrl+, otwiera ustawienia.\n\nChat: rozmowa, obrazy, muzyka i 3D (menu ＋).\nCode: gry i strony, a po wybraniu folderu agent pracuje na plikach.');
+$('#upgrade-btn').onclick = () => $('#account-btn').click();
+$('#signout-btn').onclick = () => $('#logout').click();
+$('#me-menu').addEventListener('toggle', () => window.Konto?.draw());
+$('#settings-close').onclick = () => $('#settings').close();
+// studio i gry mają własne okna, więc ustawienia się wtedy chowają
+['#studio-btn', '#games-btn'].forEach(id => $(id).addEventListener('click', () => $('#settings').close()));
+// konto wczytuje się później: powitanie i blokada effortu muszą się odświeżyć
+addEventListener('konto', () => { picker(); if ($('#hello')) $('#hello').textContent = hello(); });
 setMode(mode);
 needCoder();  // gdy aplikacja otwiera się od razu w trybie kodu
