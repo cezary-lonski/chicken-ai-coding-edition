@@ -5,8 +5,14 @@ const btn = document.querySelector('#phone-btn');
 let on = localStorage.getItem('chicken-phone') === '1', running = false, recovered = false;
 const label = text => { btn.textContent = '📱 ' + text; };
 
-async function answer(messages) {
-  const res = await fetch('api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mode: 'chat', messages }) });
+// pierwsza linia zlecenia z telefonu: ⟨czat|tryb|model⟩
+function parse(prompt) {
+  const m = prompt.match(/^⟨(\w+)\|(chat|code)\|(\w+)⟩\n/);
+  return m ? { chat: m[1], mode: m[2], effort: m[3], text: prompt.slice(m[0].length) } : { chat: 'stare', mode: 'chat', effort: 'normalny', text: prompt };
+}
+
+async function talk(job, messages) {
+  const res = await fetch('api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mode: job.mode, effort: job.effort, coding: job.effort, messages }) });
   if (!res.ok) throw new Error('Serwer odpowiedział ' + res.status);
   let text = '';
   for (const line of (await res.text()).split('\n').filter(Boolean)) {
@@ -16,6 +22,24 @@ async function answer(messages) {
     if (d.tokens) window.Konto.addTokens(d.tokens);
   }
   return text;
+}
+
+// obraz, muzyka i 3D: generator na tym komputerze, plik przez prywatną chmurę konta
+async function generate(db, kind, prompt) {
+  label('Generuję dla telefonu…');
+  const path = await Studio.generate(kind, prompt), name = path.split('/').pop();
+  const blob = await (await fetch(path)).blob();
+  const { error } = await db.storage.from('chmura').upload(`${window.Konto.uid()}/library/${name}`, blob, { upsert: true, contentType: blob.type || 'application/octet-stream' });
+  if (error) throw new Error('Plik powstał, ale nie zmieścił się w chmurze: ' + error.message);
+  return `[[PLIK:${kind}:${name}]]`;
+}
+
+async function answer(db, job, history) {
+  const direct = job.mode === 'chat' && intent(job.text);
+  if (direct) return generate(db, ...direct);
+  const text = await talk(job, [...history, { role: 'user', content: job.text }]);
+  const order = job.mode === 'chat' && text.match(/\[\[GENERUJ:\s*(obraz|muzyka|3d)\]\]\s*([^\n]*)/i);
+  return order ? generate(db, order[1].toLowerCase(), order[2].trim() || job.text) : text;
 }
 
 async function tick() {
@@ -44,9 +68,12 @@ async function tick() {
     const alive = setInterval(() => db.rpc('mobile_ping').then(() => {}), 10000);
     let result;
     try {
-      const old = await db.from('mobile_jobs').select('prompt,answer').eq('status', 'done').lt('id', job.id).order('id', { ascending: false }).limit(6);
-      const history = (old.data || []).reverse().flatMap(j => [{ role: 'user', content: j.prompt }, { role: 'assistant', content: j.answer }]);
-      result = { status: 'done', answer: (await answer([...history, { role: 'user', content: job.prompt }])).slice(0, 20000) };
+      const task = parse(job.prompt);
+      const old = await db.from('mobile_jobs').select('prompt,answer').eq('status', 'done').lt('id', job.id).order('id', { ascending: false }).limit(60);
+      // pamięć rozmowy tylko z tego samego czatu
+      const history = (old.data || []).map(j => ({ ...parse(j.prompt), answer: j.answer })).filter(j => j.chat === task.chat).slice(0, 6).reverse()
+        .flatMap(j => [{ role: 'user', content: j.text }, { role: 'assistant', content: j.answer.startsWith('[[PLIK:') ? 'Gotowe, plik wygenerowany.' : j.answer }]);
+      result = { status: 'done', answer: (await answer(db, task, history)).slice(0, 20000) };
     } catch (e) {
       result = { status: 'error', answer: String(e.message).slice(0, 2000) };
     } finally {
