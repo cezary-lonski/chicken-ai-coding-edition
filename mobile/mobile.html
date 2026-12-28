@@ -1,0 +1,507 @@
+<!DOCTYPE html>
+<html lang="pl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
+<title>Chicken AI</title>
+<meta name="theme-color" content="#faf7f0"><meta name="apple-mobile-web-app-capable" content="yes">
+<link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="icon.png"><link rel="apple-touch-icon" href="icon.png">
+<style>
+:root{--bg:#faf7f0;--side:#f3ede0;--card:#fff;--soft:#ece4d2;--line:#e4dac3;--accent:#e59a0c;--ink:#33261a;--dim:#8a7a62;--serif:Georgia,"Noto Serif",serif}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;height:100dvh;display:flex;flex-direction:column;font:16px/1.55 system-ui,"Segoe UI",sans-serif;background:var(--bg);color:var(--ink)}
+button,input,textarea,select{font:inherit;color:inherit}
+button{border:0;background:none;border-radius:12px;padding:8px 12px;min-height:44px}
+.primary{background:var(--accent);color:#fff;font-weight:600}
+input,textarea{width:100%;border:1px solid var(--line);border-radius:12px;background:var(--card);padding:11px 12px}
+header{display:flex;align-items:center;gap:6px;padding:calc(6px + env(safe-area-inset-top)) 8px 6px}
+header div{flex:1;min-width:0;text-align:center;line-height:1.25}
+header b{display:block;font-family:var(--serif);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+header small{display:block;font-size:11px;color:var(--dim)}
+#menu,#new-top{font-size:20px;min-width:44px}
+.center{margin:auto;width:min(340px,90vw);text-align:center;display:flex;flex-direction:column;gap:10px}
+.center h2{font-family:var(--serif);margin:0}.center img{width:72px;margin:auto}.center a{color:var(--dim)}
+#chat{flex:1;min-height:0;display:flex;flex-direction:column}
+#log{flex:1;overflow:auto;padding:8px 14px}
+#hello{margin:auto;text-align:center;padding:0 16px}
+#hello img{width:64px}#hello h2{font-family:var(--serif);font-weight:400;font-size:26px;margin:10px 0 14px}
+#chips{display:flex;flex-wrap:wrap;gap:8px;justify-content:center}
+#chips button{border:1px solid var(--line);background:var(--card);border-radius:20px;font-size:14px}
+.user{margin:0 0 16px 18%;background:var(--soft);border-radius:18px;padding:10px 14px;white-space:pre-wrap;overflow-wrap:anywhere;width:fit-content;margin-left:auto;max-width:85%}
+.bot{margin:0 0 20px;white-space:pre-wrap;overflow-wrap:anywhere}
+.bot img{width:100%;border-radius:14px;display:block}.bot audio{width:100%}
+.bot a{color:var(--ink)}
+.code{border:1px solid var(--line);border-radius:12px;background:var(--card);margin:8px 0;overflow:hidden}
+.code div{display:flex;justify-content:space-between;align-items:center;padding:0 6px 0 12px;background:var(--side);font-size:12px;color:var(--dim)}
+.code button{min-height:32px;font-size:12px}
+.code pre{margin:0;padding:10px 12px;overflow:auto;font:13px/1.45 monospace;white-space:pre}
+.wait{display:flex;align-items:center;gap:10px;color:var(--dim)}
+.eggs{display:inline-flex;gap:4px;align-items:flex-end;height:18px}
+.eggs i{width:9px;height:12px;border-radius:50%/60% 60% 40% 40%;background:#fbd98a;border:1px solid var(--accent);animation:jump 1s ease-in-out infinite}
+.eggs i:nth-child(2){animation-delay:.15s}.eggs i:nth-child(3){animation-delay:.3s}
+@keyframes jump{0%,60%,100%{transform:none}30%{transform:translateY(-7px) scale(.9,1.12)}}
+@media(prefers-reduced-motion:reduce){.eggs i{animation:none}}
+#send-form{margin:4px 10px calc(10px + env(safe-area-inset-bottom));background:var(--card);border:1px solid var(--line);border-radius:22px;padding:6px 8px}
+textarea{border:0;background:none;resize:none;max-height:140px;padding:8px}
+textarea:focus{outline:0}
+.row{display:flex;align-items:center;gap:6px}.row span{flex:1}
+select{border:0;background:none;font-size:14px;min-height:40px}
+#send{width:42px;min-height:42px;background:var(--accent);color:#fff;font-size:20px;padding:0}
+#shade{position:fixed;inset:0;background:#33261a66;z-index:1}
+aside{position:fixed;z-index:2;top:0;bottom:0;left:0;width:min(300px,84vw);background:var(--side);display:flex;flex-direction:column;gap:6px;padding:calc(12px + env(safe-area-inset-top)) 10px calc(10px + env(safe-area-inset-bottom));transform:translateX(-105%);transition:transform .2s}
+aside.open{transform:none}
+.brand{display:flex;align-items:center;gap:8px;font:600 20px var(--serif)}.brand img{width:34px}
+#tabs{display:flex;background:var(--soft);border-radius:12px;padding:3px}
+#tabs button{flex:1;min-height:36px}#tabs button.on{background:var(--card);font-weight:600}
+#new{text-align:left;color:var(--accent);font-weight:600}
+#chats{flex:1;overflow:auto}
+#chats div{display:flex;align-items:center}
+#chats button.open-chat{flex:1;min-width:0;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#chats div.on{background:var(--soft);border-radius:12px}
+#chats .del{color:var(--dim);min-width:40px}
+#me{display:flex;align-items:center;gap:8px;border-top:1px solid var(--line);padding-top:8px}
+#me b{flex:1;line-height:1.2}#me small{display:block;font-weight:400;color:var(--dim);font-size:12px}
+#avatar{width:34px;height:34px;border-radius:50%;background:var(--ink);color:var(--bg);display:grid;place-items:center;font-weight:600}
+.live{display:flex;flex-direction:column;gap:8px;color:var(--dim);white-space:normal}
+.anim{display:block;width:100%;max-width:420px;height:auto;border-radius:14px}
+.live progress{width:100%;max-width:420px;accent-color:var(--accent)}
+.bot canvas.made{width:100%;border-radius:14px;display:block}
+#msg{margin:0;text-align:center;font-size:13px;color:var(--dim);padding:0 12px}
+</style></head><body>
+<header id="top" hidden>
+  <button id="menu" aria-label="Menu">☰</button>
+  <div><b id="title">Nowy chat</b><small id="state"></small></div>
+  <button id="new-top" aria-label="Nowy chat">✎</button>
+</header>
+<form id="login-form" class="center" hidden>
+  <img src="icon.png" alt="">
+  <h2>Chicken AI</h2>
+  <input id="login" placeholder="login" autocomplete="username" autocapitalize="none" required pattern="[a-z0-9_]{3,20}">
+  <input id="pass" type="password" placeholder="hasło" autocomplete="current-password" required minlength="8">
+  <button class="primary">Zaloguj</button>
+  <a href="/account/">Załóż konto</a>
+</form>
+<div id="locked" class="center" hidden>
+  <h2>Potrzebny plan Ultra</h2>
+  <p>Aplikacja na telefon jest w planie Ultra.</p>
+  <a href="/przelew/">Kup plan</a>
+  <button id="out-locked">Wyloguj</button>
+</div>
+<div id="chat" hidden>
+  <div id="hello">
+    <img src="icon.png" alt="">
+    <h2 id="greet"></h2>
+    <div id="chips"></div>
+  </div>
+  <section id="log"></section>
+  <form id="send-form">
+    <textarea id="input" rows="1" maxlength="3900" placeholder="Jak mogę pomóc?" required></textarea>
+    <div class="row">
+      <select id="effort" aria-label="Model"></select>
+      <span></span>
+      <button id="send" aria-label="Wyślij">↑</button>
+    </div>
+  </form>
+</div>
+<p id="msg" role="status"></p>
+<div id="shade" hidden></div>
+<aside id="side">
+  <div class="brand"><img src="icon.png" alt="">Chicken AI</div>
+  <div id="tabs"><button data-mode="chat">Chat</button><button data-mode="code">Code</button></div>
+  <button id="new">＋ Nowy chat</button>
+  <nav id="chats"></nav>
+  <div id="me"><span id="avatar"></span><b><span id="who"></span><small>Plan Ultra</small></b><button id="out">Wyloguj</button></div>
+</aside>
+<script>
+// Animacje generowania wybrane przez użytkownika: A2 obraz z jajka, B1 koło dźwięku, C2 kurczak dziobie kod, D3 jajko 3D.
+// Rysowane na płótnie 200x120 (skalowanym), p = postęp 0..1, t = czas w sekundach.
+(() => {
+const Y = '#e59a0c', L = '#fdc94a', C = '#f1e3bf', B = '#8a5a22', R = '#d8452e', D = '#33261a', W = '#fff6e2', TAU = Math.PI * 2;
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const cl = v => Math.min(1, Math.max(0, v)), ease = k => 1 - (1 - k) ** 3, back = k => 1 + 2.7 * (k - 1) ** 3 + 1.7 * (k - 1) ** 2;
+const oval = (g, c, x, y, rx, ry, a = 0) => { g.fillStyle = c; g.beginPath(); g.ellipse(x, y, Math.max(0, rx), Math.max(0, ry), a, 0, TAU); g.fill(); };
+const tri = (g, c, a, b, d) => { g.fillStyle = c; g.beginPath(); g.moveTo(...a); g.lineTo(...b); g.lineTo(...d); g.fill(); };
+function chick(g, x, y, s, peck = 0) {
+  g.save(); g.translate(x, y); g.scale(s, s); oval(g, '#f4e3bd', 0, 1, 11.5, 9.5); oval(g, W, 0, 0, 11, 9);
+  g.translate(5, -7 + peck); oval(g, W, 0, 0, 7, 7); oval(g, R, -1, -8, 2.4, 3); oval(g, R, 3, -7, 2.4, 3);
+  tri(g, Y, [6, -2], [13, 1], [6, 3]); oval(g, D, 3, -2, 1.6, 1.8); g.restore();
+}
+
+// obraz: jajko się trzęsie, potem otwiera się od środka i pokazuje obraz; (w, h) = rozmiar płótna
+function hatch(g, w, h, t, p, img) {
+  const k = ease(cl((p - .2) * 1.4)), u = h / 120;
+  g.clearRect(0, 0, w, h);
+  g.fillStyle = C; g.fillRect(0, 0, w, h);
+  g.save(); g.beginPath(); g.ellipse(w / 2, h / 2, k * w * .75, k * h * .85, 0, 0, TAU); g.clip();
+  if (img?.naturalWidth) {
+    const s = Math.max(w / img.naturalWidth, h / img.naturalHeight);
+    g.drawImage(img, (w - img.naturalWidth * s) / 2, (h - img.naturalHeight * s) / 2, img.naturalWidth * s, img.naturalHeight * s);
+  } else { g.fillStyle = L; g.fillRect(0, 0, w, h); }
+  g.restore();
+  if (p < .3) {
+    g.save(); g.translate(w / 2, h / 2); g.rotate(Math.sin(t * 16) * Math.max(.05, p)); oval(g, '#fffaf0', 0, 0, 17 * u, 22 * u); g.restore();
+  } else if (k < 1) {
+    g.strokeStyle = '#fffaf0'; g.lineWidth = 5 * u; g.beginPath(); g.ellipse(w / 2, h / 2, k * w * .75, k * h * .85, 0, 0, TAU); g.stroke();
+  }
+}
+
+const amp = (i, t) => Math.abs(Math.sin(t * 3 + i * .55) * Math.sin(t * 1.3 + i * .31));
+function ring(g, t, p) {
+  for (let i = 0; i < 32; i++) {
+    const a = i / 32 * TAU - TAU / 4, h = amp(i, t) * 4;
+    for (let j = 0; j < 4; j++) {
+      const k = cl(h - j + 1);
+      if (k) oval(g, i / 32 < p ? [Y, L, Y, R][j] : C, 100 + Math.cos(a) * (22 + j * 8), 60 + Math.sin(a) * (22 + j * 8), 2.9 * k, 2.9 * k);
+    }
+  }
+  chick(g, 98, 64, 1, Math.abs(Math.sin(t * 5)) * 2);
+}
+
+const CODE = ['function kura() {', '  const jajko = 1;', '  znies(jajko);', '  return true;', '}'];
+function peck(g, t) {
+  const all = CODE.join('').length;
+  let n = (t * 14) % (all + 12);  // po napisaniu chwila przerwy i od nowa
+  g.fillStyle = D; g.beginPath(); g.roundRect(16, 8, 168, 104, 10); g.fill();
+  g.font = '11px monospace';
+  CODE.forEach((s, i) => {
+    if (n < 0) return;
+    const part = s.slice(0, Math.floor(n));
+    g.fillStyle = [L, C, '#a8d672', L, L][i]; g.fillText(part, 28, 30 + i * 17);
+    if (n < s.length) chick(g, 44 + g.measureText(part).width, 27 + i * 17, .75, Math.abs(Math.sin(t * 12)) * 5);
+    n -= s.length;
+  });
+}
+
+// 3D: jajko buduje się z wirujących plastrów, na końcu pęka i wygląda kurczak
+function slices(g, t, p) {
+  const n = p * 22, open = cl((p - .9) * 11);
+  oval(g, C, 100, 110, 46, 8);
+  for (let i = 0; i < 22 && i <= n; i++) {
+    const u = (i + .5) / 22, w = Math.sqrt(Math.max(0, 1 - (2 * u - 1) ** 2)) * (36 - u * 8) * back(cl(n - i));
+    const x = 100 + Math.sin(t * 4 + i * .45) * (1 - p) * 10, y = 102 - i * 4.1 - (i > 13 ? open * 12 : 0), turn = t * 3 + i * .3;
+    oval(g, B, x, y + 2.5, w, w * .26); oval(g, i % 2 ? Y : L, x, y, w, w * .26);
+    for (let j = 0; j < 3; j++) {
+      const q = turn + j * TAU / 3;
+      if (Math.sin(q) > 0) oval(g, '#fff6e288', x + Math.cos(q) * w * .8, y + Math.sin(q) * w * .2, 3, 1.4);
+    }
+  }
+  if (open) chick(g, 98, 55 - open * 6, 1.1 * open);
+}
+
+// płótno, które samo się odświeża, dopóki jest na stronie; progress() i image() czytane co klatkę
+function canvas(kind, progress = () => 0, image = () => null) {
+  const c = document.createElement('canvas'), g = c.getContext('2d');
+  const square = kind === 'obraz';
+  c.width = 420; c.height = square ? 420 : 252; c.className = 'anim anim-' + kind;
+  c.setAttribute('aria-hidden', 'true');
+  let shown = 0, seen = false;
+  const paint = now => {
+    if (seen && !c.isConnected) return;
+    seen ||= c.isConnected;
+    const t = calm ? 0 : now / 1000;
+    shown += (progress() - shown) * .08;  // skoki silnika wygładzone
+    if (square) hatch(g, c.width, c.height, t, shown, image());
+    else {
+      g.setTransform(2.1, 0, 0, 2.1, 0, 0); g.clearRect(0, 0, 200, 120);
+      ({ muzyka: ring, kod: peck, '3d': slices })[kind](g, calm && kind === 'kod' ? 5 : t, calm ? 1 : shown);
+    }
+    requestAnimationFrame(paint);
+  };
+  requestAnimationFrame(paint);
+  return c;
+}
+
+window.Anim = { canvas, hatch };
+})();
+</script>
+<script type="module">
+import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
+const db = createClient('https://ieaxhrpooakjmepexsoh.supabase.co', 'sb_publishable_rZYwXV-AIpYTqbZsT-w4nw_fEM-2zmJ');
+const $ = id => document.getElementById(id);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+const MODELS = { chat: [['szybki', 'Chicken Szybki'], ['normalny', 'Chicken Normalny'], ['madry', 'Chicken Mądry']], code: [['szybki', 'Code Szybki'], ['madry', 'Code Mądry']] };
+const CHIPS = { chat: [['🖼 Obraz', 'Wygeneruj obraz: '], ['♪ Muzyka', 'Skomponuj '], ['⬡ Model 3D', 'Wygeneruj model 3D: '], ['💡 Pomysł', 'Daj mi pomysł na ']], code: [['🎮 Gra', 'Zrób w HTML grę, w której '], ['🌐 Strona', 'Zrób w HTML stronę o '], ['🐞 Popraw błąd', 'Popraw błąd w tym kodzie: ']] };
+let view = '', drawn = '', running = false, jobs = [], uid = '', name = '', mode = 'chat', current = newId();
+const links = new Map(), saved = new Map();  // saved: czaty z chmury (te same co na komputerze)
+
+const folder = () => db.storage.from('chmura');
+async function pull() {
+  const { data, error } = await folder().list(uid + '/chats', { limit: 1000 });
+  if (error) throw error;
+  for (const f of data) {
+    const id = f.name.replace(/\.json$/, '');
+    if (saved.get(id)?.at === f.updated_at) continue;
+    const link = await folder().createSignedUrl(`${uid}/chats/${f.name}`, 60);
+    if (link.error) throw link.error;
+    saved.set(id, { ...await (await fetch(link.data.signedUrl, { cache: 'no-store' })).json(), at: f.updated_at });
+  }
+}
+// czaty z chmury plus zlecenia, które jeszcze do nich nie trafiły
+function allChats() {
+  const chats = new Map();
+  for (const [id, c] of saved) if (!c.deleted) chats.set(id, { title: c.title, mode: c.mode, messages: c.messages, pending: [] });
+  for (const j of jobs) {
+    if (saved.get(j.chat)?.deleted) continue;
+    if (!chats.has(j.chat)) chats.set(j.chat, { title: j.text.slice(0, 40), mode: j.mode, messages: [], pending: [] });
+    const c = chats.get(j.chat);
+    if (!c.messages.some(m => m.job === j.id)) c.pending.push(j);
+  }
+  return chats;
+}
+function bubble(m) {
+  if (m.role === 'user') return el('div', 'user', m.content);
+  const file = m.media?.split('/').pop();
+  if (!file) return answer(m.content);
+  return answer(`[[PLIK:${file.endsWith('.png') ? 'obraz' : file.endsWith('.glb') ? '3d' : 'muzyka'}:${file}]]`);
+}
+
+function newId() { return Math.random().toString(36).slice(2, 10); }
+// numer czatu, tryb i model jadą w pierwszej linii zlecenia: ⟨czat|tryb|model⟩
+function parse(job) {
+  const m = job.prompt.match(/^⟨(\w+)\|(chat|code)\|(\w+)⟩\n/);
+  return m ? { ...job, chat: m[1], mode: m[2], text: job.prompt.slice(m[0].length) } : { ...job, chat: 'stare', mode: 'chat', text: job.prompt };
+}
+
+function show(next, state = '') {
+  view = next;
+  $('login-form').hidden = next !== 'login';
+  $('locked').hidden = next !== 'locked';
+  $('chat').hidden = $('top').hidden = next !== 'chat';
+  $('state').textContent = state;
+  if (next !== 'chat') drawer(false);
+}
+function drawer(open) { $('side').classList.toggle('open', open); $('shade').hidden = !open; }
+
+function setMode(next) {
+  mode = next;
+  document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.mode === mode));
+  $('effort').replaceChildren(...MODELS[mode].map(([v, t]) => new Option(t, v)));
+  $('effort').value = localStorage.getItem('effort-' + mode) || MODELS[mode][mode === 'chat' ? 1 : 0][0];
+  $('input').placeholder = mode === 'chat' ? 'Jak mogę pomóc?' : 'Opisz, co zbudować…';
+  $('chips').replaceChildren(...CHIPS[mode].map(([label, start]) => {
+    const b = el('button', '', label);
+    b.type = 'button';
+    b.onclick = () => { $('input').value = start; $('input').focus(); };
+    return b;
+  }));
+}
+function open(chat, chatMode) {
+  current = chat; drawn = '';
+  setMode(chatMode || mode);
+  drawer(false);
+  draw();
+}
+
+// plik wygenerowany na komputerze leży w prywatnej chmurze konta
+function media(kind, file) {
+  const box = el('div', '', 'Ładuję plik…');
+  (async () => {
+    let url = links.get(file);
+    if (!url) {
+      const { data } = await db.storage.from('chmura').createSignedUrl(uid + '/library/' + file, 3600);
+      if (!data) { box.textContent = 'Nie udało się pobrać pliku z chmury.'; return; }
+      links.set(file, url = data.signedUrl);
+    }
+    const view = el(kind === 'obraz' ? 'img' : kind === 'muzyka' ? 'audio' : 'a');
+    if (kind === '3d') { view.href = url; view.textContent = '⬡ Pobierz model 3D'; }
+    else { view.src = url; if (kind === 'muzyka') view.controls = true; else view.alt = 'Wygenerowany obraz'; }
+    box.replaceChildren(view);
+  })();
+  return box;
+}
+function answer(text) {
+  const box = el('div', 'bot'), file = text.match(/^\[\[PLIK:(obraz|muzyka|3d):([\w-]+\.\w+)\]\]$/);
+  if (file) { box.append(media(file[1], file[2])); return box; }
+  text.split('```').forEach((part, i) => {
+    if (!(i % 2)) { if (part.trim()) box.append(el('span', '', part.trim())); return; }
+    const cut = part.indexOf('\n'), code = part.slice(cut + 1).replace(/\n$/, '');
+    const wrap = el('div', 'code'), head = el('div'), copy = el('button', '', 'Kopiuj');
+    copy.onclick = async () => { await navigator.clipboard?.writeText(code); copy.textContent = 'Skopiowane'; };
+    head.append(el('span', '', part.slice(0, Math.max(0, cut)) || 'kod'), copy);
+    wrap.append(head, el('pre', '', code));
+    box.append(wrap);
+  });
+  return box;
+}
+function waiting(text) {
+  const box = el('div', 'bot wait'), eggs = el('span', 'eggs');
+  eggs.append(el('i'), el('i'), el('i'));
+  box.append(eggs, el('span', '', text));
+  return box;
+}
+
+// elementy „w trakcie” żyją między odświeżeniami, żeby animacja nie zaczynała się od zera
+const running_ = new Map(), hatched = new Set();
+function progressBox(id, kind) {
+  let item = running_.get(id);
+  if (item?.kind === kind) return item;
+  const box = el('div', 'bot live'), label = el('span'), bar = el('progress'), img = el('img');
+  item = { kind, box, label, bar, img, p: 0 };
+  bar.max = 1; bar.value = 0; bar.hidden = kind === 'kod';
+  box.append(label, Anim.canvas(kind, () => item.p, () => img), bar);
+  running_.set(id, item);
+  return item;
+}
+function working(j) {
+  if (j.status !== 'working') return waiting('Czeka na komputer…');
+  if (j.answer?.startsWith('[[POSTEP]]')) {
+    let s;
+    try { s = JSON.parse(j.answer.slice(10)); } catch { return waiting('Komputer pracuje…'); }
+    if (!['obraz', 'muzyka', '3d'].includes(s.kind)) return waiting('Komputer pracuje…');
+    const item = progressBox(j.id, s.kind);
+    item.p = s.p || 0;
+    item.bar.value = item.p;
+    item.label.textContent = `${s.stage} · ${Math.floor(item.p * 100)}%`;
+    if (s.preview?.startsWith('data:image/') && item.img.getAttribute('src') !== s.preview) item.img.src = s.preview;
+    return item.box;
+  }
+  if (j.answer) return answer(j.answer);  // tekst pisze się na żywo
+  if (j.mode !== 'code') return waiting('Komputer pracuje…');
+  const item = progressBox(j.id, 'kod');
+  item.label.textContent = 'Piszę kod…';
+  return item.box;
+}
+// świeżo wygenerowany obraz wykluwa się z jajka
+function reveal(box) {
+  const look = new MutationObserver(() => {
+    const img = box.querySelector('img');
+    if (!img) return;
+    look.disconnect();
+    img.addEventListener('load', () => {
+      const c = el('canvas', 'made'), g = c.getContext('2d'), t0 = performance.now();
+      c.width = img.naturalWidth; c.height = img.naturalHeight;
+      img.after(c); img.hidden = true;
+      const step = now => {
+        const k = Math.min(1, (now - t0) / 2000);
+        Anim.hatch(g, c.width, c.height, now / 1000, k * 1.05, img);
+        if (k < 1) requestAnimationFrame(step); else { c.remove(); img.hidden = false; }
+      };
+      requestAnimationFrame(step);
+    }, { once: true });
+  });
+  look.observe(box, { childList: true, subtree: true });
+  return box;
+}
+function result(j) {
+  if (j.status === 'error') return el('div', 'bot', '⚠️ ' + j.answer);
+  const box = answer(j.answer);
+  if (running_.get(j.id)?.kind === 'obraz' && !hatched.has(j.id)) { hatched.add(j.id); reveal(box); }
+  return box;
+}
+
+function draw() {
+  const chats = allChats();
+  $('chats').replaceChildren(...[...chats].filter(([, c]) => c.mode === mode).reverse().map(([id, c]) => {
+    const row = el('div', id === current ? 'on' : ''), go = el('button', 'open-chat', c.title), del = el('button', 'del', '✕');
+    go.onclick = () => open(id, c.mode);
+    del.setAttribute('aria-label', 'Usuń chat');
+    del.onclick = async () => {
+      if (!confirm(`Usunąć „${c.title}” z telefonu i komputera?`)) return;
+      // znacznik w chmurze: komputer też usunie ten czat
+      const mark = await folder().upload(`${uid}/chats/${id}.json`, new Blob(['{"deleted":true}'], { type: 'application/json' }), { upsert: true, cacheControl: '0' });
+      const ids = jobs.filter(j => j.chat === id).map(j => j.id);
+      const gone = ids.length ? await db.from('mobile_jobs').delete().in('id', ids) : {};
+      if (mark.error || gone.error) $('msg').textContent = 'Nie udało się usunąć.';
+      else { saved.set(id, { deleted: true }); jobs = jobs.filter(j => j.chat !== id); if (id === current) current = newId(); drawn = ''; draw(); }
+    };
+    row.append(go, del);
+    return row;
+  }));
+  const mine = chats.get(current) || { messages: [], pending: [] };
+  const empty = !mine.messages.length && !mine.pending.length;
+  $('title').textContent = mine.title || 'Nowy chat';
+  $('hello').hidden = !empty;
+  $('log').hidden = empty;
+  const key = current + JSON.stringify([mine.messages, mine.pending]);
+  if (key === drawn) return;
+  drawn = key;
+  const log = $('log'), atEnd = log.scrollHeight - log.scrollTop - log.clientHeight < 80;
+  // gotowe zlecenie mogło już trafić do czatu z chmury: wtedy obraz wykluwa się w dymku z historii
+  log.replaceChildren(...mine.messages.map((m, i) => {
+    const job = mine.messages[i - 1]?.job, box = bubble(m);
+    if (m.media && running_.get(job)?.kind === 'obraz' && !hatched.has(job)) { hatched.add(job); reveal(box); }
+    return box;
+  }), ...mine.pending.flatMap(j => [el('div', 'user', j.text),
+    j.status === 'done' || j.status === 'error' ? result(j) : working(j)]));
+  if (atEnd) log.scrollTop = log.scrollHeight;
+}
+
+// póki komputer pracuje, sam ten wiersz sprawdzamy częściej niż resztę
+let peeking = false;
+async function peek() {
+  const job = jobs.find(j => j.chat === current && j.status === 'working');
+  if (!job || peeking || document.hidden || view !== 'chat') return;
+  peeking = true;
+  try {
+    const { data } = await db.from('mobile_jobs').select('answer,status').eq('id', job.id).single();
+    if (data) { Object.assign(job, data); draw(); }
+  } catch { /* zwykłe odświeżanie i tak działa */ }
+  finally { peeking = false; }
+}
+setInterval(peek, 1000);
+
+async function refresh() {
+  if (running) return;
+  running = true;
+  try {
+    const { data: { session } } = await db.auth.getSession();
+    if (!session) { jobs = []; drawn = ''; $('log').replaceChildren(); $('chats').replaceChildren(); links.clear(); saved.clear(); current = newId(); return show('login'); }
+    uid = session.user.id;
+    const { data: p, error } = await db.from('profiles').select('login,plan,plan_until').single();
+    if (error) throw error;
+    if (p.plan !== 'ultra' || !(new Date(p.plan_until) > new Date())) return show('locked');
+    const [ready, list] = await Promise.all([
+      db.rpc('mobile_ready'),
+      db.from('mobile_jobs').select('id,prompt,answer,status').order('id', { ascending: false }).limit(150)
+    ]);
+    if (ready.error || list.error) throw ready.error || list.error;
+    await pull();
+    name = p.login;
+    const hour = new Date().getHours();
+    $('greet').textContent = `${hour >= 18 || hour < 5 ? 'Dobry wieczór' : 'Dzień dobry'}, ${name}`;
+    $('who').textContent = name;
+    $('avatar').textContent = name[0].toUpperCase();
+    show('chat', ready.data ? '● komputer gotowy' : '○ komputer niedostępny (włącz na nim „Telefon”)');
+    jobs = list.data.reverse().map(parse);
+    draw();
+    $('msg').textContent = '';
+  } catch {
+    $('msg').textContent = 'Brak połączenia, próbuję dalej…';
+  } finally {
+    running = false;
+  }
+}
+
+$('login-form').onsubmit = async e => {
+  e.preventDefault();
+  $('msg').textContent = 'Chwila…';
+  const { error } = await db.auth.signInWithPassword({ email: $('login').value + '@konta.kurczak.lonski.pl', password: $('pass').value });
+  $('msg').textContent = !error ? '' : error.code === 'invalid_credentials' ? 'Zły login lub hasło.' : error.message;
+  if (!error) $('pass').value = '';
+  refresh();
+};
+$('send-form').onsubmit = async e => {
+  e.preventDefault();
+  const text = $('input').value.trim();
+  if (!text) return;
+  $('send').disabled = true;
+  const { error } = await db.from('mobile_jobs').insert({ prompt: `⟨${current}|${mode}|${$('effort').value}⟩\n${text}` });
+  $('send').disabled = false;
+  if (error) { $('msg').textContent = 'Nie udało się wysłać: ' + error.message; return; }
+  $('input').value = '';
+  grow();
+  await refresh();
+  $('log').scrollTop = $('log').scrollHeight;
+};
+const grow = () => { $('input').style.height = 'auto'; $('input').style.height = Math.min(140, $('input').scrollHeight) + 'px'; };
+$('input').oninput = grow;
+$('effort').onchange = () => localStorage.setItem('effort-' + mode, $('effort').value);
+$('menu').onclick = () => drawer(true);
+$('shade').onclick = () => drawer(false);
+$('new').onclick = $('new-top').onclick = () => { open(newId()); $('input').focus(); };
+document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => { setMode(b.dataset.mode); current = newId(); drawn = ''; draw(); });
+$('out').onclick = $('out-locked').onclick = async () => { await db.auth.signOut({ scope: 'local' }); refresh(); };
+setMode('chat');
+setInterval(() => { if (!document.hidden && view !== 'login') refresh(); }, 3000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+refresh();
+</script>
+</body></html>
