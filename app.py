@@ -1,5 +1,5 @@
 """Chicken AI Coding Edition - lokalny serwer (tylko biblioteka standardowa) + okno aplikacji."""
-import base64, hashlib, json, os, re, subprocess, sys, threading, urllib.request, webbrowser
+import base64, hashlib, json, os, re, shutil, subprocess, sys, threading, urllib.request, webbrowser
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -206,21 +206,20 @@ def brief(text, kind=None, last=None):
 
 # --- agent w trybie Code: pracuje tylko w folderze wybranym w okienku systemowym
 FOLDER_FILE = os.path.join(os.path.dirname(WEB), "folder.txt")
-AGENT = ("Jesteś Chicken AI Code, agentem programistycznym. Pracujesz w folderze użytkownika na Windows. "
-         "Odpowiadasz zawsze jednym krokiem w JSON: say (krótko po polsku, co robisz), action i pola tej akcji. "
-         "write: tylko path (bez content; o treść pliku poproszę osobno); foldery w path tworzą się same, np. „platformowka/level1.html”. "
-         "image: path (plik .png) i content (krótki opis po angielsku); generator narysuje mały obrazek pixel art, który potem wstawisz w HTML przez <img> lub drawImage. "
-         "read: path. run: command (PowerShell). done: koniec, w say napisz wynik. "
-         "Zlecenie dostajesz od kierownika, nie od użytkownika. W say piszesz krótko, co robisz. "
-         "ask: tylko gdy bez decyzji nie da się iść dalej; w say jedno pytanie do kierownika. "
-         "Listę plików dostajesz poniżej, nie musisz jej sprawdzać. Gdy prośba jest jasna, od razu twórz pliki, po jednym na krok, "
-         "aż będzie wszystko, o co proszono. Gra w HTML to działający, kompletny plik z JavaScriptem, a nie szkielet. "
-         "Przy zadaniu na kilka kroków daj w pierwszym kroku plan (krótkie punkty), a potem w at numer punktu, który robisz (od 0). "
-         "Nie udawaj, że coś zrobiłeś.")
-STEP = {"type": "object", "required": ["say", "action"], "properties": {
-    "say": {"type": "string"}, "action": {"enum": ["write", "image", "read", "run", "ask", "done"]},
-    "plan": {"type": "array", "items": {"type": "string"}}, "at": {"type": "integer"},
-    "path": {"type": "string"}, "content": {"type": "string"}, "command": {"type": "string"}}}
+# tryb Code: rozmawiasz prosto z koderem; kolejnością pracy i testowaniem steruje aplikacja
+PLAN = ("Jesteś Chicken AI Code, programistą. Rozmawiasz z użytkownikiem po polsku, krótko i zwyczajnie. Odpowiadasz w JSON. "
+        "action=build: trzeba coś napisać lub zmienić. W say jedno zdanie, co zrobisz; w file jeden plik, np. „kurczak/index.html” "
+        "(przy zmianach ten, który już jest); w tasks 1-6 krótkich zadań, każde to jedna funkcja, bez powtórek i bez tworzenia folderów. "
+        "W grze pierwsze zadanie to sterowanie postacią. "
+        "action=ask: tylko gdy naprawdę nie wiadomo, co zrobić (np. „zrób grę” bez tematu): w say pytanie, w options 2-4 odpowiedzi. "
+        "action=reply: zwykłe pytanie lub rozmowa: w say odpowiedź.\n"
+        "Przykłady:\n"
+        "„zrób grę” → {\"action\":\"ask\",\"say\":\"O czym ma być gra?\",\"file\":\"\",\"tasks\":[],\"options\":[\"Platformówka\",\"Wyścigi\",\"Zbieranie jajek\"]}\n"
+        "„platformówka o kocie” → {\"action\":\"build\",\"say\":\"Robię platformówkę o kocie.\",\"file\":\"kot/index.html\","
+        "\"tasks\":[\"Poruszanie WASD i skok spacją\",\"Grawitacja i platformy\",\"Przeciwnicy\",\"Poziomy i przejście dalej\"]}")
+PLAN_STEP = {"type": "object", "required": ["action", "say", "file", "tasks"], "properties": {
+    "action": {"enum": ["build", "ask", "reply"]}, "say": {"type": "string"}, "file": {"type": "string"},
+    "tasks": {"type": "array", "items": {"type": "string"}}, "options": {"type": "array", "items": {"type": "string"}}}}
 
 def folder():
     try:
@@ -285,8 +284,10 @@ def tool(step):
             with open(full, "wb") as f:
                 f.write(base64.b64decode(content.split(",", 1)[1]))
             return "Zapisane."
+        if step.get("backup") and os.path.isfile(full):
+            shutil.copyfile(full, full + ".kopia")
         with open(full, "w", encoding="utf-8", newline="\n") as f:
-            f.write(str(step.get("content", "")))
+            f.write(content)
         return "Zapisane."
     if action == "run":
         if not str(step.get("command", "")).strip():
@@ -298,48 +299,21 @@ def tool(step):
         return f"kod {r.returncode}\n{(r.stdout + r.stderr)[-4000:]}"
     raise ValueError("Nieznana akcja")
 
-# --- w trybie Code użytkownik rozmawia tylko z modelem tekstowym; on zleca pracę koderowi
-BOSS = ("Jesteś Chicken AI i rozmawiasz z użytkownikiem po polsku, krótko i rzeczowo. Kod i pliki robi Twój koder w tle; "
-        "użytkownik z nim nie rozmawia. Wybierz action. "
-        "code: trzeba napisać, zmienić lub uruchomić coś w plikach: w task daj koderowi pełne zlecenie ze wszystkimi wymaganiami "
-        "użytkownika i ustaleniami z rozmowy (co zbudować, jakie pliki, jak ma działać i wyglądać), w say jedno zdanie, co zlecasz. "
-        "ask: bez odpowiedzi użytkownika nie wiadomo, co zrobić (np. „zrób grę” bez tematu albo „popraw to” bez wskazania czego): "
-        "w say jedno pytanie, w options 2-4 odpowiedzi. Gdy prośba mówi, co ma powstać, nie pytaj. "
-        "reply: zwykłe pytanie, rozmowa lub podziękowanie: w say odpowiedź. "
-        "Przy code w tasks daj 3-7 krótkich zadań: każde to jedna funkcja do zrobienia, "
-        "np. „Dodawanie poruszania się WASD i skoku spacją”, „Dodawanie przeciwników”, „Dodawanie 4 leweli”. "
-        "Nie wpisuj tworzenia folderów ani plików i nie powtarzaj zadań. "
-        "W grze pierwsze zadanie to zawsze sterowanie postacią. Przykład: „platformówka o kocie” → tasks: "
-        "[\"Dodawanie poruszania się WASD i skoku spacją\", \"Dodawanie grawitacji i platform\", "
-        "\"Dodawanie przeciwników\", \"Dodawanie poziomów i przejścia dalej\", \"Dodawanie rysunków pixel art\"]. "
-        "Przy code w say nazwij to, o co prosi użytkownik (grę nazywaj grą), i nie zadawaj pytań. Przykłady:\n"
-        "„zrób grę” → {\"action\":\"ask\",\"say\":\"O czym ma być gra?\",\"task\":\"\",\"options\":[\"Wyścigi\",\"Platformówka\",\"Zbieranie jajek\"]}\n"
-        "„zrób stronę o kotach” → {\"action\":\"code\",\"say\":\"Zlecam to koderowi.\",\"task\":\"Strona o kotach w pliku koty/index.html.\"}\n"
-        "„popraw to” (a wcześniej nic nie powstało) → {\"action\":\"ask\",\"say\":\"Który plik mam poprawić i co w nim nie działa?\",\"task\":\"\"}\n"
-        "W task opisz tylko to, o co prosi ten użytkownik, nie przepisuj przykładów.")
-BOSS_STEP = {"type": "object", "required": ["action", "say", "task", "tasks"], "properties": {
-    "action": {"enum": ["code", "ask", "reply"]}, "say": {"type": "string"}, "task": {"type": "string"},
-    "tasks": {"type": "array", "items": {"type": "string"}},
-    "options": {"type": "array", "items": {"type": "string"}}}}
-
-def boss(messages, kind=True, facts=None):
-    model = pick("chat", "normalny")
-    if not model:
-        raise ValueError("Brakuje modelu do rozmowy")
-    system = BOSS if kind not in ("report", "question") else (
-        "Jesteś Chicken AI, kierujesz koderem. Koder ma pytanie. Jeśli odpowiedź wynika z rozmowy albo to szczegół, "
-        "który możesz rozsądnie wybrać sam: action code i w task napisz koderowi odpowiedź. Tylko gdy to ważna decyzja "
-        "użytkownika: action ask, w say zadaj mu to pytanie prostymi słowami, w options 2-4 odpowiedzi.") if kind == "question" else (
-        "Jesteś Chicken AI. Twój koder skończył pracę. Napisz użytkownikowi po polsku w 1-3 zdaniach, co powstało i jak to otworzyć. "
-        "Opieraj się tylko na liście wykonanych kroków, nic nie dodawaj. Pole action ustaw na reply.")
-    payload = {"model": model, "stream": False, "format": BOSS_STEP,
+def plan(messages, model, path=None, facts=None):
+    system = PLAN + memory(facts)
+    if folder():
+        system += "\nPliki w folderze:\n" + tool({"action": "list"})[:1500]
+    old = current_file(path) if path else ""
+    if old:
+        system += f"\nOstatnio pracowaliście nad plikiem {path}:\n{old[:5000]}"
+    payload = {"model": model, "stream": False, "format": PLAN_STEP,
                "options": {"num_ctx": 8192, "temperature": 0.2, "num_predict": 900},
-               "messages": [{"role": "system", "content": system + memory(facts)}] + messages[-12:]}
+               "messages": [{"role": "system", "content": system}] + messages[-10:]}
     req = urllib.request.Request(OLLAMA + "/api/chat", json.dumps(payload).encode(), {"Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=900) as r:
         d = json.load(r)
     step = json.loads(d["message"]["content"])
-    step["tasks"] = list(dict.fromkeys(step.get("tasks") or []))  # mały model lubi powtarzać punkty
+    step["tasks"] = list(dict.fromkeys(step.get("tasks") or []))[:6]  # mały model lubi powtarzać punkty
     return {"step": step, "tokens": d.get("prompt_eval_count", 0) + d.get("eval_count", 0)}
 
 def current_file(path):
@@ -349,11 +323,11 @@ def current_file(path):
     except (OSError, ValueError, TypeError):
         return ""  # nowy plik
 
-def write_file(messages, model, path, tasks=(), piece=None, now=-1):
+def write_file(messages, model, path, tasks=(), piece=None, now=-1, draft=""):
     """Cały plik jako zwykły tekst: wciśnięty w pole JSON wychodził mały model ze szkieletem albo pustką."""
     ask = (f"Napisz teraz całą treść pliku „{path}” do mojego zadania. Plik ma działać od razu po otwarciu, "
            "bez skrótów, bez „tu dodaj resztę” i bez zewnętrznych bibliotek. Odpowiedz tylko treścią pliku w jednym bloku ```.")
-    old = current_file(path)  # przy poprawkach koder musi widzieć, co już jest w pliku
+    old = draft or current_file(path)  # przy poprawkach koder musi widzieć, co już jest w pliku
     if old:
         ask += "\nObecna treść pliku (popraw ją i rozbuduj, nie cofaj tego, co działa):\n" + old[:14000]
     if tasks:  # koder sam zgłasza, co zrobił, żeby nie przełączać modeli po każdym pliku
@@ -384,21 +358,6 @@ def write_file(messages, model, path, tasks=(), piece=None, now=-1):
         text = text[:report.start()]
     block = re.search(r"```[\w+-]*\n(.*?)(?:\n```|\Z)", text, re.S)
     return (block.group(1) if block else text).strip() + "\n", tokens, done
-
-def agent_step(messages, model, facts=None):
-    if len(messages) > 20:
-        messages = messages[:1] + messages[-19:]  # zadanie zostaje, starsze kroki wypadają
-    # listę zadań wymuszamy w pierwszym kroku, bo sam model ją pomija
-    schema = dict(STEP, required=STEP["required"] + ["plan"]) if len(messages) == 1 else STEP
-    # listę plików podajemy od razu: model z akcją „list” potrafił przeglądać folder w kółko
-    files = "\nPliki w folderze teraz:\n" + tool({"action": "list"})[:2000] if folder() else ""
-    payload = {"model": model, "stream": False, "format": schema, "options": {"num_ctx": 8192, "temperature": 0.2},
-               "messages": [{"role": "system", "content": AGENT + memory(facts) + files}] + messages}
-    req = urllib.request.Request(OLLAMA + "/api/chat", json.dumps(payload).encode(), {"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=1800) as r:
-        d = json.load(r)
-    step, tokens = json.loads(d["message"]["content"]), d.get("prompt_eval_count", 0) + d.get("eval_count", 0)
-    return {"step": step, "tokens": tokens}
 
 # --- model czatu obsługuje boczną przeglądarkę: jeden krok na raz, patrzy na zrzut strony
 # kolejność ma znaczenie: najpierw decyzja i numer, potem opis
@@ -665,9 +624,10 @@ class Handler(SimpleHTTPRequestHandler):
                 model = pick("code", None, body.get("coding"))
                 if not model or not folder():
                     raise ValueError("Brakuje modelu do kodu albo folderu")
-                old = current_file(str(body["path"]))
+                old = str(body.get("draft") or "") or current_file(str(body["path"]))
                 content, tokens, done = write_file(body["messages"], model, str(body["path"]), body.get("tasks") or [],
-                                                   lambda new: self.emit({"text": new}), int(body.get("now", -1)))
+                                                   lambda new: self.emit({"text": new}), int(body.get("now", -1)),
+                                                   str(body.get("draft") or ""))
                 # nic nowego albo plik skurczył się o połowę (model uciął kod): tego nie zapisujemy
                 bad = bool(old) and (content.strip() == old.strip() or len(content) < len(old) * 0.6)
                 self.emit({"content": content, "tokens": tokens, "done": done, "bad": bad})
@@ -685,12 +645,10 @@ class Handler(SimpleHTTPRequestHandler):
                     return self.json({"result": tool(body)})
                 if not folder():
                     raise ValueError("Najpierw wybierz folder")
-                if body.get("boss"):
-                    return self.json(boss(body["messages"], body["boss"], body.get("memory")))
                 model = pick("code", None, body.get("coding"))
                 if not model:
                     raise ValueError("Brakuje modelu do kodu")
-                return self.json(agent_step(body["messages"], model, body.get("memory")))
+                return self.json(plan(body["messages"], model, body.get("file"), body.get("memory")))
             except Exception as e:
                 return self.json({"error": str(e)})
         if self.path == "/api/assets":
