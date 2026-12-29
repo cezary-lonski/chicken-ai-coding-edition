@@ -1,5 +1,5 @@
 'use strict';
-// Kolejne minigry (razem z games.js jest ich 52). Rysowanie i efekty pochodzą z GryKit.
+// Kolejne minigry (razem z games.js jest ich 57). Rysowanie i efekty pochodzą z GryKit.
 (() => {
 const { W, H, TAU, g, rnd, clamp, hit, oval, rect, tri, line, label, shadow, bird, egg, corn, fox, sky, burst, pop, boom, hearts } = window.GryKit;
 const tick = () => window.GryKit.tick();
@@ -150,7 +150,157 @@ function coopPiece(n, x, y) {  // (x, y) = środek pola
   oval(x + 21, y + 20, 9, 9, '#33261a'); label(String(n), x + 21, y + 21, 11, '#fff8ec');
 }
 
+// --- Ślizgawka: kura sunie po lodzie, aż na coś wpadnie ---
+const ICE = 36, iceAt = (c, r) => ({ x: 96 + c * ICE, y: 16 + r * ICE });
+function iceLevel(s) {
+  // losujemy lodowisko, aż do jajka da się dojechać w co najmniej kilku ruchach
+  for (let i = 0; i < 400; i++) {
+    const map = Array.from({ length: 8 }, () => Array.from({ length: 8 }, () => rnd(6) === 0 ? 1 : 0));
+    const start = [rnd(8), rnd(8)], seen = new Map([[start.join(), 0]]), todo = [start];
+    map[start[1]][start[0]] = 0;
+    while (todo.length) {
+      const [x, y] = todo.shift();
+      for (const d of Object.values(DIRS)) {
+        const to = slide(map, x, y, d), key = to.join();
+        if (!seen.has(key)) { seen.set(key, seen.get([x, y].join()) + 1); todo.push(to); }
+      }
+    }
+    const want = Math.min(3 + (s.score / 2 | 0), 7);
+    const far = [...seen].filter(([, n]) => n >= (i < 300 ? want : 1));
+    if (far.length) { const [key, n] = far[rnd(far.length)]; return Object.assign(s, { map, pos: start, goal: key.split(',').map(Number), moves: n + 4 }); }
+  }
+}
+function slide(map, x, y, [dx, dy]) {
+  while (map[y + dy]?.[x + dx] === 0) { x += dx; y += dy; }
+  return [x, y];
+}
+function iceMove(s, d) {
+  const to = slide(s.map, ...s.pos, d);
+  if (to.join() === s.pos.join()) return;
+  s.pos = to; s.moves--; boom(2);
+  if (to.join() === s.goal.join()) { s.score++; const p = iceAt(...to); burst(p.x + 18, p.y + 18, '#f7c531', 18); pop('+1', p.x + 18, p.y); iceLevel(s); }
+  else if (s.moves <= 0) lose(s);
+}
+
 const NEW = [
+  { name: 'Ślizgawka', help: 'Strzałki (albo klik obok kury): kura sunie po lodzie, aż na coś wpadnie. Dojedź do jajka, zanim skończą się ruchy.',
+    init: iceLevel,
+    step: () => {},
+    key: (s, k) => { if (DIRS[k]) iceMove(s, DIRS[k]); },
+    click: (s, x, y) => {
+      const p = iceAt(...s.pos), dx = x - p.x - 18, dy = y - p.y - 18;
+      iceMove(s, Math.abs(dx) > Math.abs(dy) ? [Math.sign(dx), 0] : [0, Math.sign(dy)]);
+    },
+    draw: s => {
+      bg('#5d88a8');
+      s.map.forEach((row, r) => row.forEach((v, c) => { const p = iceAt(c, r); rect(p.x + 1, p.y + 1, ICE - 2, ICE - 2, v ? '#8a5a2b' : '#dff3fb', 7); if (v) line(p.x + 6, p.y + 12, p.x + 30, p.y + 24, '#6b421d', 3); }));
+      const e = iceAt(...s.goal), k = iceAt(...s.pos);
+      egg(e.x + 18, e.y + 18, 13, true); bird(k.x + 3, k.y + 3, 30);
+      label('Ruchy: ' + s.moves, 44, 160, 14, '#fff8ec');
+    } },
+
+  { name: 'Rzut do gniazda', help: 'Kliknij, żeby rzucić jajko: im dalej od kury klikniesz, tym mocniej. Trzy pudła i koniec.',
+    init: s => Object.assign(s, { lives: 3, nest: 300, egg: null, wind: 0 }),
+    click: (s, x, y) => { if (!s.egg) s.egg = { x: 70, y: 240, vx: Math.max(1, (x - 70) / 30), vy: Math.min(-1, (y - 240) / 22) }; },
+    step: s => {
+      const e = s.egg;
+      if (!e) return;
+      e.vy += .25; e.vx += s.wind; e.x += e.vx; e.y += e.vy;
+      const caught = e.vy > 0 && e.y > 246 && e.y < 268 && Math.abs(e.x - s.nest) < 30;
+      if (caught) { s.score++; burst(s.nest, 250, '#f7c531', 16); pop('+1', s.nest, 225); }
+      else if (e.y < 290 && e.x < W + 20) return;
+      else { damage(s, Math.min(e.x, W - 20), 280); pop('Pudło!', Math.min(e.x, W - 40), 250); }
+      s.egg = null;
+      if (caught) { s.nest = 200 + rnd(240); s.wind = s.score > 3 ? (Math.random() - .5) * .06 : 0; }
+    },
+    draw: s => {
+      sky(0, true);
+      for (let i = -3; i <= 3; i++) line(s.nest + i * 9, 256, s.nest + i * 4, 272, '#8a5a2b', 4);
+      oval(s.nest, 262, 32, 9, '#a9772f');
+      bird(36, 236, 44);
+      if (s.egg) egg(s.egg.x, s.egg.y, 11);
+      else egg(70, 240, 11);
+      hearts(s.lives);
+      if (s.wind) label((s.wind > 0 ? 'Wiatr →' : '← Wiatr'), W / 2, 24, 14);
+    } },
+
+  { name: 'Balony z jajkami', help: 'Klikaj balony z jajkami, zanim odlecą. Balonów z lisem nie ruszaj!',
+    init: s => Object.assign(s, { list: [], lives: 3, t: 0 }),
+    step: s => {
+      if (++s.t % Math.max(22, 55 - s.score) === 1) s.list.push({ x: 40 + rnd(400), y: H + 30, fox: !rnd(4), c: COLORS[rnd(5)], v: 1 + Math.random() + s.score / 60 });
+      s.list = s.list.filter(b => {
+        b.y -= b.v;
+        if (b.y > -30) return true;
+        if (!b.fox) damage(s, b.x, 12);
+        return false;
+      });
+    },
+    click: (s, x, y) => {
+      const i = s.list.findLastIndex(b => Math.hypot(b.x - x, b.y - y) < 30);
+      if (i < 0) return;
+      const [b] = s.list.splice(i, 1);
+      burst(b.x, b.y, b.c, 18);
+      if (b.fox) return damage(s, b.x, b.y);
+      s.score++; pop('+1', b.x, b.y); boom(3);
+    },
+    draw: s => {
+      sky(0, false);
+      for (const b of s.list) {
+        line(b.x, b.y + 26, b.x + Math.sin(b.y / 18) * 5, b.y + 52, '#33261a88', 1);
+        oval(b.x, b.y, 24, 28, b.c); oval(b.x - 8, b.y - 10, 5, 8, '#ffffff77');
+        if (b.fox) fox(b.x, b.y, 22); else egg(b.x, b.y + 2, 11);
+      }
+      hearts(s.lives);
+    } },
+
+  { name: 'Tajny kod jajek', help: 'Klikaj kolory (albo klawisze 1–5) i zgadnij ułożenie 4 jajek. Czarna kropka: dobre miejsce, biała: dobry kolor.',
+    init: s => Object.assign(s, { code: Array.from({ length: 4 }, () => rnd(5)), rows: [], now: [] }),
+    step: () => {},
+    key: (s, k) => {
+      if (!/^[1-5]$/.test(k)) return;
+      s.now.push(+k - 1);
+      if (s.now.length < 4) return;
+      const exact = s.now.filter((c, i) => c === s.code[i]).length;
+      const same = [0, 1, 2, 3, 4].reduce((n, c) => n + Math.min(s.now.filter(v => v === c).length, s.code.filter(v => v === c).length), 0);
+      s.rows.push({ guess: s.now, exact, near: same - exact });
+      s.now = [];
+      if (exact === 4) { s.score = 9 - s.rows.length; burst(240, 60, '#f7c531', 30); win(s); }
+      else if (s.rows.length === 8) lose(s);
+    },
+    click: (s, x, y) => { for (let i = 0; i < 5; i++) if (inside(x, y, 380, 30 + i * 52, 60, 46)) NEW.find(n => n.name === 'Tajny kod jajek').key(s, String(i + 1)); },
+    draw: s => {
+      bg('#f3d9a4');
+      [...s.rows, { guess: s.now }].slice(0, 8).forEach((row, r) => {
+        const y = 40 + r * 34;
+        for (let i = 0; i < 4; i++) { const x = 90 + i * 40; oval(x, y, 12, 14, row.guess[i] === undefined ? '#00000018' : COLORS[row.guess[i]]); }
+        for (let i = 0; i < (row.exact || 0) + (row.near || 0); i++) oval(268 + i * 18, y, 6, 6, i < row.exact ? '#33261a' : '#ffffff');
+      });
+      COLORS.forEach((c, i) => { button(380, 30 + i * 52, 60, 42, '', '#fff8ec'); oval(404, 51 + i * 52, 13, 15, c); label(String(i + 1), 430, 51 + i * 52, 13); });
+    } },
+
+  { name: 'Most z desek', help: 'Przytrzymaj (spacja albo przycisk myszy), deska rośnie. Puść, żeby kura przeszła na następny słupek.',
+    init: s => Object.assign(s, { a: 60, gap: 90, b: 70, len: 0, state: 'wait', held: false, walk: 0 }),
+    key: (s, k) => { if (k === ' ' && s.state === 'wait') s.state = 'grow'; },
+    click: s => { if (s.state === 'wait') { s.state = 'grow'; s.held = true; } },
+    drop: s => { if (s.state === 'grow') s.state = 'walk'; s.held = false; },
+    step: (s, k) => {
+      if (s.state === 'grow') { s.len += 3; if ((!s.held && !k[' ']) || s.len > 330) s.state = 'walk'; return; }
+      if (s.state !== 'walk') return;
+      s.walk += 4;
+      const ok = s.len >= s.gap && s.len <= s.gap + s.b;
+      if (s.walk < (ok ? s.gap + s.b - 24 : s.len)) return;
+      if (!ok) { burst(20 + s.a + s.len, 240, '#fff6e2', 20); return lose(s); }
+      s.score++; pop('+1', 100, 190);
+      Object.assign(s, { a: s.b, gap: 30 + rnd(150), b: Math.max(28, 80 - s.score * 3 + rnd(30)), len: 0, walk: 0, state: 'wait' });
+    },
+    draw: s => {
+      sky(0, false);
+      const edge = 20 + s.a;
+      rect(20, 240, s.a, 90, '#8a5a2b', 4); rect(edge + s.gap, 240, s.b, 90, '#8a5a2b', 4);
+      if (s.state === 'walk') line(edge, 240, edge + s.len, 240, '#c98d52', 6);
+      else if (s.len) line(edge, 240, edge, 240 - s.len, '#c98d52', 6);
+      bird(edge - 30 + s.walk, 208, 32, { run: s.state === 'walk' });
+    } },
   { name: 'Chicken Coop', help: 'Kup jajko (spacja), przeciągnij jedno na drugie takie samo. Większe kury dają więcej ziarna. Sprzedajesz, przeciągając na „Sprzedaj”.',
     init: s => {
       let saved; try { saved = JSON.parse(localStorage.getItem('chicken-coop')); } catch { /* od nowa */ }

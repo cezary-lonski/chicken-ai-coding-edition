@@ -677,21 +677,63 @@ async function agent(text, clear) {
   paintSend();
   const history = chat.messages.map(({ role, content }) => ({ role, content }));
   const paint = () => { box.replaceChildren(); if (plan.length) box.append(Jak.todo(plan, at)); showSteps(box, reply.steps); for (const n of reply.notes) box.append(el('div', 'note', n)); if (note) box.append(el('div', 'text', note)); box.append(thinking(status)); if (live) box.append(live); $('#log').scrollTop = $('#log').scrollHeight; };
-  let tokens = 0, repeats = 0, idle = 0, plan = [], at = [], live = null, asked = 0, nudged = 0, status = 'Model tekstowy czyta Twoją wiadomość…';
+  let tokens = 0, repeats = 0, idle = 0, plan = [], at = [], live = null, asked = 0, status = 'Model tekstowy czyta Twoją wiadomość…';
   const show = text => { status = text; paint(); };
   const written = new Map(), tried = new Map();
   // użytkownik rozmawia z modelem tekstowym; koder dostaje od niego zlecenia i pracuje w tle
   // pierwszy niezrobiony task od modelu tekstowego (-1: nie ma albo zadania są od kodera)
   let bossTasks = false;
   const next = () => bossTasks ? plan.findIndex((_, i) => !at.includes(i)) : -1;
-  const goOn = why => history.push({ role: 'user', content: `Wynik:\n${why} Zostało zadanie „${plan[next()]}”. Zrób teraz write: ten sam plik, cały, z dodaną tą funkcją.` });
-  const stuck = () => `Zatrzymałem się, bo koder przestał robić postępy. Zrobione: ${plan.filter((_, i) => at.includes(i)).join(', ') || 'jeszcze nic'}. Zostało: ${plan.filter((_, i) => !at.includes(i)).join(', ')}. Napisz „dalej” albo opisz dokładniej, czego brakuje.`;
   // koder skończył: model tekstowy mówi użytkownikowi, co powstało
   const finish = async said => {
     show('Model tekstowy pisze odpowiedź…');
     const did = reply.steps.map(x => x.label).join('\n');
     const told = await talk([{ role: 'user', content: `Prosiłem: ${text}\nZrobione funkcje: ${plan.filter((_, i) => at.includes(i)).join(', ') || 'brak danych'}\nWykonane kroki:\n${did}\nRaport kodera: ${said}` }], 'report').catch(() => ({ say: said }));
     reply.content = told.say || said;
+  };
+  const mainFile = () => {
+    const paths = [...chat.messages.flatMap(m => m.steps || []), ...reply.steps].map(x => x.label).filter(x => x.startsWith('Zapisuje ')).map(x => x.slice(9).replace(' (odrzucone)', ''));
+    return paths.findLast(p => /\.html?$/i.test(p)) || paths.at(-1);
+  };
+  // zapis bez pytania, jeśli w tym czacie zgodziłeś się „zawsze”
+  const confirmSave = async (message, ok) => {
+    if (trusted.has(chat)) return true;
+    const answer = await ask(message, ok, 'Zawsze w tej sesji');
+    if (answer === 'zawsze') trusted.add(chat);
+    return !!answer;
+  };
+  // Zadania po kolei prowadzi aplikacja, nie koder: mały model po jednym mówił „gotowe” i stawał.
+  const allTasks = async (path, job) => {
+    const failed = new Set();
+    let refused = false;
+    for (let i; !refused && (i = plan.findIndex((_, k) => !at.includes(k) && !failed.has(k))) >= 0;) {
+      const more = heard(chat, reply);
+      if (more) { box = more.box; text = more.text; job += '\n\nDodatkowo od użytkownika: ' + text; }
+      for (let attempt = 0; attempt < 2 && !at.includes(i); attempt++) {
+        live = el('pre', 'live-code');
+        show(`Koder robi zadanie ${i + 1} z ${plan.length}: ${plan[i]}…`);
+        const w = await writing({ path, messages: [{ role: 'user', content: job }], coding: $('#coding').value, tasks: plan, now: i }, busy.signal, code => {
+          live.textContent = code.split('\n').slice(-14).join('\n');
+          $('#log').scrollTop = $('#log').scrollHeight;
+        });
+        live = null;
+        tokens += w.tokens;
+        window.Konto?.addTokens(w.tokens);
+        if (w.bad) continue;
+        if (!await confirmSave(`Zapisać plik ${path}?\n\nZadanie: ${plan[i]}`, 'Zapisz')) { refused = true; break; }
+        if (busy.signal.aborted) throw new DOMException('', 'AbortError');
+        const t = await post('api/agent/tool', { action: 'write', path, content: w.content }, busy.signal);
+        if (t.error) throw new Error(t.error);
+        reply.steps.push({ label: 'Zapisuje ' + path, detail: w.content.slice(0, 3000) });
+        at = [...at, i];
+        reply.notes.push('Koder zrobił już: ' + plan[i] + '.');
+        window.chickenSync?.();
+      }
+      if (!at.includes(i)) failed.add(i);
+    }
+    // „gotowe” tylko, gdy naprawdę wszystko
+    if (at.length >= plan.length) await finish('Wszystkie zadania zrobione.');
+    else reply.content = `Jeszcze nie wszystko. Zrobione: ${plan.filter((_, i) => at.includes(i)).join(', ') || 'nic'}. Zostało: ${plan.filter((_, i) => !at.includes(i)).join(', ')}. Napisz „dalej”, to spróbuję jeszcze raz.`;
   };
   const talk = async (messages, kind = true) => {
     const r = await post('api/agent/step', { boss: kind, messages, memory: window.Jak?.facts() }, busy.signal);
@@ -726,7 +768,10 @@ async function agent(text, clear) {
       if (!plan.length) plan = (first.tasks || []).slice(0, 7).map(String);
     }
     bossTasks = plan.length > 0;  // zadania od modelu tekstowego odhacza tylko raport kodera
-    for (let i = 0; job; i++) {
+    // „dalej” przy niedokończonej grze: od razu kolejne zadania na tym samym pliku
+    let loop = job;
+    if (loop && at.length && next() >= 0 && mainFile()) { await allTasks(mainFile(), history[0].content); loop = false; }
+    for (let i = 0; loop; i++) {
       const more = heard(chat, reply);
       if (more) {
         box = more.box; text = more.text; i = 0;
@@ -754,7 +799,12 @@ async function agent(text, clear) {
           $('#log').scrollTop = $('#log').scrollHeight;
         });
         live = null;
-        s.done = w.done;
+        if (w.bad) {  // nic nowego albo ucięty plik: nie zapisujemy
+          if (bossTasks && next() >= 0 && mainFile()) { await allTasks(mainFile(), history[0].content); break; }
+          if (++repeats === 3) { reply.content = 'Koder nie robi postępów. Napisz dokładniej, co zmienić.'; break; }
+          history.push({ role: 'user', content: 'Wynik:\nTen zapis nic nie zmienia albo gubi kod, więc go pominąłem. Zrób coś innego albo zakończ (done).' });
+          continue;
+        }
         s.content = w.content;
         tokens += w.tokens;
         window.Konto?.addTokens(w.tokens);
@@ -780,15 +830,12 @@ async function agent(text, clear) {
           history.push({ role: 'user', content: 'Wynik:\nJeszcze nic nie zapisałeś ani nie uruchomiłeś. Zrób teraz write: wybierz plik, który trzeba dopisać lub poprawić.' });
           continue;
         }
-        if (next() >= 0 && ++nudged <= 3) { goOn('To jeszcze nie koniec.'); continue; }
+        if (next() >= 0 && mainFile()) { await allTasks(mainFile(), history[0].content); break; }
         await finish(s.say);
         break;
       }
       if (s.action === 'write' && written.get(s.path) === s.content) {
-        if (next() >= 0) {
-          if (++nudged <= 3) { goOn('To ta sama treść co przed chwilą.'); continue; }
-          reply.content = stuck(); break;
-        }
+        if (next() >= 0) { await allTasks(s.path, history[0].content); break; }
         if (++repeats === 2) { reply.content = s.say; break; }  // zapętlił się, kończymy
         history.push({ role: 'user', content: 'Wynik:\nTen plik ma już dokładnie tę treść. Nie zapisuj go ponownie: uruchom go (run) albo zakończ (done).' });
         continue;
@@ -811,15 +858,9 @@ async function agent(text, clear) {
       }
       if (same) tried.set(same, written.size);
       let result, allowed = true;
-      const save = async (message, ok) => {
-        if (trusted.has(chat)) return true;
-        const answer = await ask(message, ok, 'Zawsze w tej sesji');
-        if (answer === 'zawsze') trusted.add(chat);
-        return !!answer;
-      };
-      if (s.action === 'write') allowed = await save(`Zapisać plik ${s.path}?\n\n${String(s.content).split('\n').slice(0, 15).join('\n')}\n…`, 'Zapisz');
+      if (s.action === 'write') allowed = await confirmSave(`Zapisać plik ${s.path}?\n\n${String(s.content).split('\n').slice(0, 15).join('\n')}\n…`, 'Zapisz');
       if (s.action === 'run') allowed = await ask(`Uruchomić polecenie w folderze?\n\n${s.command}`, 'Uruchom');
-      if (s.action === 'image') allowed = await save(`Narysować obrazek i zapisać jako ${s.path}?\n\n${s.content}`, 'Narysuj');
+      if (s.action === 'image') allowed = await confirmSave(`Narysować obrazek i zapisać jako ${s.path}?\n\n${s.content}`, 'Narysuj');
       if (busy.signal.aborted) throw new DOMException('', 'AbortError');
       if (allowed) {
         if (s.action === 'image') show(`Koder rysuje ${s.path}…`);
@@ -837,13 +878,14 @@ async function agent(text, clear) {
       const failed = !allowed || result.startsWith('Błąd');
       reply.steps.push({ label: what + (allowed ? '' : ' (odrzucone)'), detail: (s.action === 'write' && !failed ? s.content : result).slice(0, 3000) });
       if (!failed && bossTasks) {
-        const fresh = (s.done || []).filter(i => !at.includes(i));
-        at = [...at, ...fresh];
-        if (fresh.length) reply.notes.push('Koder zrobił już: ' + fresh.map(i => plan[i]).join(', ') + '.');
+        // odhaczamy tylko to jedno zadanie, o które aplikacja właśnie prosiła
+        const made = s.action === 'write' ? next() : -1;
+        if (made >= 0) { at = [...at, made]; reply.notes.push('Koder zrobił już: ' + plan[made] + '.'); }
       }
       else if (!failed && at.length < plan.length) at = [...at, at.length];
       history.push({ role: 'user', content: 'Wynik:\n' + result });
-      if (bossTasks && plan.length && next() < 0) { await finish('Wszystkie zadania zrobione.'); break; }
+      // jest już plik: resztę zadań dokłada aplikacja, po jednym
+      if (bossTasks && !failed && s.action === 'write' && /\.(html?|py)$/i.test(s.path)) { await allTasks(s.path, history[0].content); break; }
     }
   } catch (e) {
     reply.content = e.name === 'AbortError' ? '(zatrzymano)' : 'Błąd: ' + e.message;

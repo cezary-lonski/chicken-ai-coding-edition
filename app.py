@@ -342,22 +342,28 @@ def boss(messages, kind=True, facts=None):
     step["tasks"] = list(dict.fromkeys(step.get("tasks") or []))  # mały model lubi powtarzać punkty
     return {"step": step, "tokens": d.get("prompt_eval_count", 0) + d.get("eval_count", 0)}
 
+def current_file(path):
+    try:
+        with open(inside(folder(), path), encoding="utf-8", errors="replace") as f:
+            return f.read()
+    except (OSError, ValueError, TypeError):
+        return ""  # nowy plik
+
 def write_file(messages, model, path, tasks=(), piece=None, now=-1):
     """Cały plik jako zwykły tekst: wciśnięty w pole JSON wychodził mały model ze szkieletem albo pustką."""
     ask = (f"Napisz teraz całą treść pliku „{path}” do mojego zadania. Plik ma działać od razu po otwarciu, "
            "bez skrótów, bez „tu dodaj resztę” i bez zewnętrznych bibliotek. Odpowiedz tylko treścią pliku w jednym bloku ```.")
-    try:  # przy poprawkach koder musi widzieć, co już jest w pliku
-        with open(inside(folder(), path), encoding="utf-8", errors="replace") as f:
-            ask += "\nObecna treść pliku (popraw ją i rozbuduj, nie cofaj tego, co działa):\n" + f.read(8000)
-    except (OSError, ValueError, TypeError):
-        pass  # nowy plik
+    old = current_file(path)  # przy poprawkach koder musi widzieć, co już jest w pliku
+    if old:
+        ask += "\nObecna treść pliku (popraw ją i rozbuduj, nie cofaj tego, co działa):\n" + old[:14000]
     if tasks:  # koder sam zgłasza, co zrobił, żeby nie przełączać modeli po każdym pliku
+        ask += "\nCałość (HTML, CSS i JavaScript) trzymaj w tym jednym pliku."
         ask += ("\nZadania od kierownika:\n" + "\n".join(f"{i}. {t}" for i, t in enumerate(tasks, 1))
                 + "\nZrób w tym pliku te, które do niego należą. Po bloku ``` dopisz jedną linię „ZROBIONE: numery” "
                   "tylko z zadaniami, które ten kod naprawdę realizuje.")
         if 0 <= now < len(tasks):
             ask += f"\nTeraz najważniejsze jest zadanie {now + 1}: „{tasks[now]}”. Musi być w tym pliku i działać."
-    payload = {"model": model, "stream": True, "options": {"num_ctx": 8192, "temperature": 0.2, "num_predict": 6000},
+    payload = {"model": model, "stream": True, "options": {"num_ctx": 12288, "temperature": 0.2, "num_predict": 6000},
                "messages": [{"role": "system", "content": "Jesteś programistą. Piszesz kompletne, działające pliki."}]
                            + [m for m in messages if m["role"] == "user"][-6:] + [{"role": "user", "content": ask}]}
     req = urllib.request.Request(OLLAMA + "/api/chat", json.dumps(payload).encode(), {"Content-Type": "application/json"})
@@ -659,9 +665,12 @@ class Handler(SimpleHTTPRequestHandler):
                 model = pick("code", None, body.get("coding"))
                 if not model or not folder():
                     raise ValueError("Brakuje modelu do kodu albo folderu")
+                old = current_file(str(body["path"]))
                 content, tokens, done = write_file(body["messages"], model, str(body["path"]), body.get("tasks") or [],
                                                    lambda new: self.emit({"text": new}), int(body.get("now", -1)))
-                self.emit({"content": content, "tokens": tokens, "done": done})
+                # nic nowego albo plik skurczył się o połowę (model uciął kod): tego nie zapisujemy
+                bad = bool(old) and (content.strip() == old.strip() or len(content) < len(old) * 0.6)
+                self.emit({"content": content, "tokens": tokens, "done": done, "bad": bad})
             except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
                 pass  # użytkownik wcisnął Stop: zamknięte połączenie zatrzymuje model
             except Exception as e:
