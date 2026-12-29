@@ -372,6 +372,91 @@ def current_file(path):
     except (OSError, ValueError, TypeError):
         return ""  # nowy plik
 
+# --- naprawa samego zepsutego miejsca: mały model przepisujący cały plik powtarza błąd albo psuje co innego
+def bare(line):
+    """Linia bez napisów i komentarzy, żeby dało się liczyć nawiasy."""
+    return re.sub(r"""//.*|/\*.*?\*/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`""", "", line)
+
+def fragment(lines, i):
+    """Zakres [od, do) z linią i: najmniejsza funkcja albo obiekt, a gdy się nie da, kilkanaście linii wokół."""
+    opens = re.compile(r"\bfunction\b|=>\s*\{\s*$|^\s*[\w$]+\s*\([^)]*\)\s*\{\s*$|^\s*(const|let|var)\s+[\w$]+\s*=\s*[\[{]\s*$")
+    for a in range(i, max(-1, i - 60), -1):
+        if not opens.search(bare(lines[a])):
+            continue
+        depth, started = 0, False
+        for b in range(a, min(len(lines), a + 70)):
+            text = bare(lines[b])
+            depth += text.count("{") + text.count("[") - text.count("}") - text.count("]")
+            started = started or "{" in text or "[" in text
+            if started and depth <= 0:
+                if b >= i:
+                    return a, b + 1
+                break
+    a, b = max(0, i - 10), min(len(lines), i + 11)
+    for k in range(a, b):  # nie wychodzi poza skrypt
+        if "<script" in lines[k] and k < i:
+            a = k + 1
+        if "</script" in lines[k] and k >= i:
+            b = k
+            break
+    return a, b
+
+def close_cut(code):
+    """Ucięty koniec pliku: domyka nawiasy i znaczniki bez pytania modelu."""
+    start = code.rfind("<script")
+    if start < 0 or "</script" in code[start:]:
+        return code
+    stack = []
+    for line in code[start:].split("\n")[1:]:
+        for c in bare(line):
+            if c in "{([":
+                stack.append({"{": "}", "(": ")", "[": "]"}[c])
+            elif stack and c == stack[-1]:
+                stack.pop()
+    return code.rstrip() + "\n" + "".join(reversed(stack)) + "\n</script>\n</body>\n</html>\n"
+
+def fix_file(model, code, errors, piece=None):
+    """Model dostaje tylko fragment z błędem i oddaje tylko ten fragment. None, gdy błąd nie ma numeru linii."""
+    found = next((m for m in (re.search(r"^(.*)\(linia (\d+)\)", str(e)) for e in errors) if m), None)
+    lines = code.rstrip("\n").split("\n")
+    if not found or not 0 < int(found.group(2)) <= len(lines):
+        return None
+    i = int(found.group(2)) - 1
+    a, b = fragment(lines, i)
+    if a >= b:
+        return None
+    part = "\n".join(lines[a:b])
+    names = [l.strip()[:90] for l in lines if re.match(r"\s{0,8}(const|let|var|function|class)\s", l)][:40]
+    ask = (f"W grze jest błąd: {found.group(1).strip()}\nBłąd wyskakuje w tej linii:\n{lines[i].strip()}\n\n"
+           f"W pliku są już między innymi (nie powtarzaj ich):\n" + "\n".join(names) +
+           f"\n\nPopraw ten fragment:\n```\n{part}\n```\n"
+           "Odpowiedz tylko poprawionym fragmentem w jednym bloku ```: od tej samej pierwszej linii do tej samej "
+           "ostatniej, bez reszty pliku i bez wyjaśnień.")
+    payload = {"model": model, "stream": True, "options": {"num_ctx": 8192, "temperature": 0.2, "num_predict": 2000},
+               "messages": [{"role": "system", "content": "Jesteś programistą. Naprawiasz jeden fragment kodu."},
+                            {"role": "user", "content": ask}]}
+    text, tokens = ask_stream(payload, piece)
+    block = re.search(r"```[\w+-]*\n(.*?)(?:\n```|\Z)", text, re.S)
+    new = (block.group(1) if block else text).strip("\n")
+    if not new.strip() or "<html" in new or new.strip() == part.strip():
+        return code, tokens
+    return "\n".join(lines[:a] + [new] + lines[b:]) + "\n", tokens
+
+def ask_stream(payload, piece=None):
+    req = urllib.request.Request(OLLAMA + "/api/chat", json.dumps(quiet(payload)).encode(), {"Content-Type": "application/json"})
+    text, tokens = "", 0
+    with urllib.request.urlopen(req, timeout=1800) as r:
+        for line in r:
+            d = json.loads(line)
+            if d.get("error"):
+                raise RuntimeError(d["error"])
+            new = d.get("message", {}).get("content", "")
+            text += new
+            if piece and new:
+                piece(new)
+            tokens = d.get("eval_count", tokens)
+    return text, tokens
+
 def write_file(messages, model, path, tasks=(), piece=None, now=-1, draft=""):
     """Cały plik jako zwykły tekst: wciśnięty w pole JSON wychodził mały model ze szkieletem albo pustką."""
     ask = (f"Napisz teraz całą treść pliku „{path}” do mojego zadania. Plik ma działać od razu po otwarciu, "
@@ -389,24 +474,14 @@ def write_file(messages, model, path, tasks=(), piece=None, now=-1, draft=""):
     payload = {"model": model, "stream": True, "options": {"num_ctx": 12288, "temperature": 0.2, "num_predict": 6000},
                "messages": [{"role": "system", "content": "Jesteś programistą. Piszesz kompletne, działające pliki."}]
                            + [m for m in messages if m["role"] == "user"][-6:] + [{"role": "user", "content": ask}]}
-    req = urllib.request.Request(OLLAMA + "/api/chat", json.dumps(quiet(payload)).encode(), {"Content-Type": "application/json"})
-    text, tokens = "", 0
-    with urllib.request.urlopen(req, timeout=1800) as r:
-        for line in r:
-            d = json.loads(line)
-            if d.get("error"):
-                raise RuntimeError(d["error"])
-            new = d.get("message", {}).get("content", "")
-            text += new
-            if piece and new:
-                piece(new)
-            tokens = d.get("eval_count", tokens)
+    text, tokens = ask_stream(payload, piece)
     report = re.search(r"\n\W*ZROBIONE:([\d ,i]*)\W*$", text)
     done = [int(n) - 1 for n in re.findall(r"\d+", report.group(1)) if 0 < int(n) <= len(tasks)] if report else []
     if report:
         text = text[:report.start()]
     block = re.search(r"```[\w+-]*\n(.*?)(?:\n```|\Z)", text, re.S)
-    return (block.group(1) if block else text).strip() + "\n", tokens, done
+    content = (block.group(1) if block else text).strip() + "\n"
+    return close_cut(content) if path.lower().endswith((".html", ".htm")) else content, tokens, done
 
 # --- model czatu obsługuje boczną przeglądarkę: jeden krok na raz, patrzy na zrzut strony
 # kolejność ma znaczenie: najpierw decyzja i numer, potem opis
@@ -682,12 +757,18 @@ class Handler(SimpleHTTPRequestHandler):
                 if not model or not folder():
                     raise ValueError("Brakuje modelu do kodu albo folderu")
                 old = str(body.get("draft") or "") or current_file(str(body["path"]))
-                content, tokens, done = write_file(body["messages"], model, str(body["path"]), body.get("tasks") or [],
-                                                   lambda new: self.emit({"text": new}), int(body.get("now", -1)),
-                                                   str(body.get("draft") or ""))
+                show = lambda new: self.emit({"text": new})
+                errors = body.get("errors") or []
+                fixed = fix_file(model, old, errors, show) if errors and old else None
+                if fixed:
+                    content, tokens, done = fixed[0], fixed[1], []
+                else:
+                    content, tokens, done = write_file(body["messages"], model, str(body["path"]), body.get("tasks") or [],
+                                                       show, int(body.get("now", -1)), str(body.get("draft") or ""))
                 # nic nowego albo plik skurczył się o połowę (model uciął kod): tego nie zapisujemy
                 bad = bool(old) and (content.strip() == old.strip() or len(content) < len(old) * 0.6)
-                self.emit({"content": content, "tokens": tokens, "done": done, "bad": bad})
+                self.emit({"content": content, "tokens": tokens, "done": done, "bad": bad, "fragment": bool(fixed),
+                           "same": bool(old) and content.strip() == old.strip()})
             except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
                 pass  # użytkownik wcisnął Stop: zamknięte połączenie zatrzymuje model
             except Exception as e:

@@ -721,28 +721,57 @@ async function agent(text, clear) {
       for (let i; (i = plan.findIndex((_, k) => !at.includes(k) && !failed.has(k))) >= 0;) {
         const added = heard(chat, reply);
         if (added) { box = added.box; job += '\nDodatkowo: ' + added.text; }
-        let draft = '', errors = [];
-        for (let attempt = 0; attempt < 4 && !at.includes(i); attempt++) {
+        let draft = '', errors = [], whole = false;
+        // najpierw cały plik, potem łatanie samego miejsca błędu; dwie ostatnie próby robi Mądry
+        for (let attempt = 0; attempt < 6 && !at.includes(i); attempt++) {
           code = '';
           scene ||= Scena.scena(Scena.sceneFor(job), () => code);
-          show(errors.length ? `Poprawiam błąd: ${errors[0]}` : `Koduję (${i + 1} z ${plan.length}): ${plan[i]}…`);
+          const coding = attempt >= 4 ? 'madry' : $('#coding').value;
+          show(errors.length ? `${attempt >= 4 ? 'Mądry poprawia' : 'Poprawiam'} błąd: ${errors[0]}` : `Koduję (${i + 1} z ${plan.length}): ${plan[i]}…`);
           const fix = errors.length ? '\n\nTest w przeglądarce pokazał błędy, napraw je:\n- ' + errors.join('\n- ') : '';
-          const w = await writing({ path: file, messages: [{ role: 'user', content: job + fix }], coding: $('#coding').value, tasks: plan, now: i, draft }, busy.signal, text => { code = text; });
+          const w = await writing({ path: file, messages: [{ role: 'user', content: job + fix }], coding, tasks: plan, now: i, draft, errors: whole ? [] : errors }, busy.signal, text => { code = text; });
           count(w.tokens);
-          if (w.bad) continue;
-          errors = [];
+          // koder nic nie zmienił, a gra działa: to zadanie było już zrobione wcześniej
+          if (w.same && !errors.length && !draft && attempt && (!page || !(await testGame(w.content, box)).length)) {
+            at = [...at, i];
+            reply.notes.push('To już było w grze, sprawdź: ' + plan[i] + '.');
+            break;
+          }
+          if (w.bad) { whole = w.fragment; continue; }
+          let found = [];
           if (page) {
             show('Testuję w podglądzie, zanim Ci dam…');
-            errors = await testGame(w.content, box);
+            found = await testGame(w.content, box);
             if (busy.signal.aborted) throw new DOMException('', 'AbortError');
           }
-          if (errors.length) { draft = w.content; reply.notes.push('Test znalazł błąd: ' + errors.join('; ')); continue; }
+          if (found.length) {
+            // ten sam błąd po łataniu: następnym razem przepisuje całość
+            whole = w.fragment && found[0] === errors[0];
+            draft = w.content; errors = found;
+            reply.notes.push('Test znalazł błąd: ' + found.join('; '));
+            continue;
+          }
           await write(w.content);
           at = [...at, i];
-          reply.notes.push('Napisane' + (page ? ', gra się uruchamia: ' : ': ') + plan[i] + '.');
+          reply.notes.push((errors.length ? 'Naprawione. ' : '') + 'Napisane' + (page ? ', gra się uruchamia: ' : ': ') + plan[i] + '.');
         }
         if (at.includes(i)) continue;
+        // nic jeszcze nie działa: zamiast stawać, robi najpierw najprostszą wersję i od niej idzie dalej
+        if (page && !saved && !at.length) {
+          code = '';
+          show('Robię najprostszą działającą wersję…');
+          const simple = job + '\n\nNa razie zrób najprostszą działającą wersję: postać sterowana strzałkami i jedna rzecz z gry. Bez dodatków.';
+          const w = await writing({ path: file, messages: [{ role: 'user', content: simple }], coding: 'madry' }, busy.signal, text => { code = text; });
+          count(w.tokens);
+          if (!(await testGame(w.content, box)).length) {
+            await write(w.content);
+            reply.notes.push('Na razie działa prosta wersja. Dokładam resztę.');
+            failed.add(i);
+            continue;
+          }
+        }
         failed.add(i);
+        if (saved) reply.notes.push('Pomijam na razie: ' + plan[i] + '. Zostaje ostatnia działająca wersja.');
         // nie ma jeszcze żadnej działającej wersji: dalej nie ma na czym budować
         if (!saved && !at.length && draft) {
           await write(draft);
