@@ -187,7 +187,7 @@ function message(m) {
     else if (!(m.live && m.making)) render(content, m.content);
     const steps = el('div');
     showSteps(steps, m.steps);
-    content.prepend(...(m.todo ? [Jak.todo(m.todo.plan, m.todo.at, true)] : []), ...steps.children);
+    content.prepend(...(m.todo ? [Jak.todo(m.todo.plan, m.todo.at, true)] : []), ...steps.children, ...(m.notes || []).map(n => el('div', 'note', n)));
     if (m.media) {
       const isImage = /\.(png|jpg)$/.test(m.media), is3d = m.media.endsWith('.glb');
       const out = el(isImage ? 'img' : is3d ? 'model-viewer' : 'audio', isImage ? 'made' : '');
@@ -671,16 +671,28 @@ async function agent(text, clear) {
   chat.messages.push({ role: 'user', content: text });
   clear();
   draw();
-  const reply = { role: 'assistant', content: '', steps: [], info: 'Agent' };
+  const reply = { role: 'assistant', content: '', steps: [], notes: [], info: 'Agent' };
   let box = message(reply).children[0], note = '';
   busy = new AbortController();
   paintSend();
   const history = chat.messages.map(({ role, content }) => ({ role, content }));
-  const paint = () => { box.replaceChildren(); if (plan.length) box.append(Jak.todo(plan, at)); showSteps(box, reply.steps); if (note) box.append(el('div', 'text', note)); box.append(thinking(status)); if (live) box.append(live); $('#log').scrollTop = $('#log').scrollHeight; };
-  let tokens = 0, repeats = 0, idle = 0, plan = [], at = [], live = null, status = 'Model tekstowy czyta Twoją wiadomość…';
+  const paint = () => { box.replaceChildren(); if (plan.length) box.append(Jak.todo(plan, at)); showSteps(box, reply.steps); for (const n of reply.notes) box.append(el('div', 'note', n)); if (note) box.append(el('div', 'text', note)); box.append(thinking(status)); if (live) box.append(live); $('#log').scrollTop = $('#log').scrollHeight; };
+  let tokens = 0, repeats = 0, idle = 0, plan = [], at = [], live = null, asked = 0, nudged = 0, status = 'Model tekstowy czyta Twoją wiadomość…';
   const show = text => { status = text; paint(); };
   const written = new Map(), tried = new Map();
   // użytkownik rozmawia z modelem tekstowym; koder dostaje od niego zlecenia i pracuje w tle
+  // pierwszy niezrobiony task od modelu tekstowego (-1: nie ma albo zadania są od kodera)
+  let bossTasks = false;
+  const next = () => bossTasks ? plan.findIndex((_, i) => !at.includes(i)) : -1;
+  const goOn = why => history.push({ role: 'user', content: `Wynik:\n${why} Zostało zadanie „${plan[next()]}”. Zrób teraz write: ten sam plik, cały, z dodaną tą funkcją.` });
+  const stuck = () => `Zatrzymałem się, bo koder przestał robić postępy. Zrobione: ${plan.filter((_, i) => at.includes(i)).join(', ') || 'jeszcze nic'}. Zostało: ${plan.filter((_, i) => !at.includes(i)).join(', ')}. Napisz „dalej” albo opisz dokładniej, czego brakuje.`;
+  // koder skończył: model tekstowy mówi użytkownikowi, co powstało
+  const finish = async said => {
+    show('Model tekstowy pisze odpowiedź…');
+    const did = reply.steps.map(x => x.label).join('\n');
+    const told = await talk([{ role: 'user', content: `Prosiłem: ${text}\nZrobione funkcje: ${plan.filter((_, i) => at.includes(i)).join(', ') || 'brak danych'}\nWykonane kroki:\n${did}\nRaport kodera: ${said}` }], 'report').catch(() => ({ say: said }));
+    reply.content = told.say || said;
+  };
   const talk = async (messages, kind = true) => {
     const r = await post('api/agent/step', { boss: kind, messages, memory: window.Jak?.facts() }, busy.signal);
     if (r.error) throw new Error(r.error);
@@ -705,7 +717,7 @@ async function agent(text, clear) {
       let left = '';
       const before = chat.messages.findLast(m => m.todo);
       const made = i => Array.isArray(before.todo.at) ? before.todo.at.includes(i) : i < before.todo.at;
-      if (before && before.todo.plan.some((_, i) => !made(i)) && /^\s*(kontyn|dalej|dokończ|dokoncz)/i.test(text)) {
+      if (before && before.todo.plan.some((_, i) => !made(i)) && (before.coderAsked || /^\s*(kontyn|dalej|dokończ|dokoncz)/i.test(text))) {
         plan = before.todo.plan;
         at = plan.map((_, i) => i).filter(made);
         left = `\n\nZostało do zrobienia z poprzedniej pracy:\n- ${plan.filter((_, i) => !made(i)).join('\n- ')}\nZapisane już pliki: ${before.steps.map(x => x.label).filter(x => x.startsWith('Zapisuje')).join(', ')}`;
@@ -713,7 +725,7 @@ async function agent(text, clear) {
       history.splice(0, history.length, { role: 'user', content: order(first, text) + left });
       if (!plan.length) plan = (first.tasks || []).slice(0, 7).map(String);
     }
-    const bossTasks = plan.length > 0;  // zadania od modelu tekstowego odhacza tylko raport kodera
+    bossTasks = plan.length > 0;  // zadania od modelu tekstowego odhacza tylko raport kodera
     for (let i = 0; job; i++) {
       const more = heard(chat, reply);
       if (more) {
@@ -737,7 +749,7 @@ async function agent(text, clear) {
         show(`Koder pisze plik ${s.path}…`);
         live = el('pre', 'live-code');
         paint();
-        const w = await writing({ path: s.path, messages: history, coding: $('#coding').value, tasks: bossTasks ? plan : [] }, busy.signal, code => {
+        const w = await writing({ path: s.path, messages: history, coding: $('#coding').value, tasks: bossTasks ? plan : [], now: next() }, busy.signal, code => {
           live.textContent = code.split('\n').slice(-14).join('\n');
           $('#log').scrollTop = $('#log').scrollHeight;
         });
@@ -750,6 +762,17 @@ async function agent(text, clear) {
       // treści zapisanych plików nie trzymamy w historii: zapchałyby pamięć modelu
       history.push({ role: 'assistant', content: JSON.stringify(s.action === 'write' ? { ...s, content: '(cała treść zapisana w pliku)' } : s) });
       if (!plan.length && Array.isArray(s.plan) && s.plan.length > 1) plan = s.plan.slice(0, 8).map(String);
+      if (s.action === 'ask') {
+        // pytanie kodera trafia do modelu tekstowego: sam odpowiada albo pyta użytkownika
+        if (++asked > 2) { history.push({ role: 'user', content: 'Wynik:\nNie pytaj więcej, wybierz sam i pisz (write).' }); continue; }
+        show('Koder ma pytanie, model tekstowy je czyta…');
+        const q = await talk([...chat.messages.map(({ role, content }) => ({ role, content })), { role: 'user', content: 'Koder pyta: ' + s.say }], 'question');
+        if (q.action === 'ask') { reply.content = question(q); reply.coderAsked = true; break; }
+        const answer = q.task || q.say;
+        reply.notes.push(`Koder zapytał: ${s.say} Odpowiedziałem mu: ${answer}`);
+        history.push({ role: 'user', content: 'Odpowiedź kierownika: ' + answer });
+        continue;
+      }
       if (s.action === 'done') {
         // „gotowe” bez żadnej pracy nie przechodzi i niczego nie odhacza
         if (!reply.steps.some(x => /^(Zapisuje|Rysuje|Uruchamia)/.test(x.label) && !x.label.endsWith('(odrzucone)'))) {
@@ -757,22 +780,25 @@ async function agent(text, clear) {
           history.push({ role: 'user', content: 'Wynik:\nJeszcze nic nie zapisałeś ani nie uruchomiłeś. Zrób teraz write: wybierz plik, który trzeba dopisać lub poprawić.' });
           continue;
         }
-        show('Model tekstowy pisze odpowiedź…');
-        const did = reply.steps.map(x => x.label).join('\n');
-        const told = await talk([{ role: 'user', content: `Prosiłem: ${text}\nZrobione funkcje: ${plan.filter((_, i) => at.includes(i)).join(', ') || 'brak danych'}\nWykonane kroki:\n${did}\nRaport kodera: ${s.say}` }], 'report').catch(() => s);
-        reply.content = told.say || s.say;
+        if (next() >= 0 && ++nudged <= 3) { goOn('To jeszcze nie koniec.'); continue; }
+        await finish(s.say);
         break;
       }
       if (s.action === 'write' && written.get(s.path) === s.content) {
+        if (next() >= 0) {
+          if (++nudged <= 3) { goOn('To ta sama treść co przed chwilą.'); continue; }
+          reply.content = stuck(); break;
+        }
         if (++repeats === 2) { reply.content = s.say; break; }  // zapętlił się, kończymy
         history.push({ role: 'user', content: 'Wynik:\nTen plik ma już dokładnie tę treść. Nie zapisuj go ponownie: uruchom go (run) albo zakończ (done).' });
         continue;
       }
       if (s.action === 'write') {
         const times = reply.steps.filter(x => x.label === 'Zapisuje ' + s.path).length;
-        if (times >= 2) {
+        // przy zadaniach ten sam plik rośnie po kawałku, więc limit zależy od ich liczby
+        if (times >= (bossTasks ? plan.length + 1 : 2)) {
           if (++repeats === 3) { reply.content = 'Utknąłem: poprawiam w kółko ten sam plik. Sprawdź, co już powstało, i napisz, co zmienić.'; break; }
-          history.push({ role: 'user', content: `Wynik:\nPlik ${s.path} był już zapisany dwa razy. Zrób coś innego albo zakończ (done).` });
+          history.push({ role: 'user', content: `Wynik:\nPlik ${s.path} był już zapisany wiele razy. Zrób coś innego albo zakończ (done).` });
           continue;
         }
       }
@@ -810,9 +836,14 @@ async function agent(text, clear) {
       if (s.action !== 'list' && s.action !== 'read') window.chickenSync?.();
       const failed = !allowed || result.startsWith('Błąd');
       reply.steps.push({ label: what + (allowed ? '' : ' (odrzucone)'), detail: (s.action === 'write' && !failed ? s.content : result).slice(0, 3000) });
-      if (!failed && bossTasks) at = [...new Set([...at, ...(s.done || [])])];
+      if (!failed && bossTasks) {
+        const fresh = (s.done || []).filter(i => !at.includes(i));
+        at = [...at, ...fresh];
+        if (fresh.length) reply.notes.push('Koder zrobił już: ' + fresh.map(i => plan[i]).join(', ') + '.');
+      }
       else if (!failed && at.length < plan.length) at = [...at, at.length];
       history.push({ role: 'user', content: 'Wynik:\n' + result });
+      if (bossTasks && plan.length && next() < 0) { await finish('Wszystkie zadania zrobione.'); break; }
     }
   } catch (e) {
     reply.content = e.name === 'AbortError' ? '(zatrzymano)' : 'Błąd: ' + e.message;

@@ -323,3 +323,4 @@ nav div{transition:background .15s,padding .15s}nav div:hover{padding-left:14px}
 .live-code{margin:8px 0;padding:10px 14px;border-radius:12px;background:#2b2118;color:#f7ead0;font:12px/1.45 Consolas,monospace;white-space:pre;overflow:hidden;max-height:250px;animation:codein .3s ease}
 @keyframes codein{from{opacity:0;transform:translateY(6px)}}
 .live-code:empty{display:none}
+.note{margin:6px 0;padding-left:10px;border-left:3px solid var(--accent);font:14px/1.45 "Segoe UI",sans-serif;white-space:normal;animation:codein .3s ease}
