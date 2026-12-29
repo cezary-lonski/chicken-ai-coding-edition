@@ -270,7 +270,7 @@ function grow() {
 
 const LEVELS = {
   effort: { szybki: ['Chicken Szybki', 'Krótkie, szybkie odpowiedzi'], normalny: ['Chicken Normalny', 'Na co dzień'], madry: ['Chicken Mądry', 'Trudne sprawy, wolniej'] },
-  coding: { szybki: ['Chicken Code Szybki', 'Coder 7B, do większości zadań'], madry: ['Chicken Code Mądry', 'Coder 14B, dużo wolniej'] }
+  coding: { szybki: ['Chicken Code Szybki', 'Coder 7B, do większości zadań'], lepszy: ['Chicken Code Lepszy', 'Qwen3.5 4B, ładniejsze gry, trwa dłużej'], madry: ['Chicken Code Mądry', 'Coder 14B, dużo wolniej'] }
 };
 function picker() {
   const select = $(mode === 'code' ? '#coding' : '#effort');
@@ -988,15 +988,17 @@ $('#picker').addEventListener('toggle', picker);
 document.addEventListener('click', e => document.querySelectorAll('.menu[open]').forEach(d => {
   if (!d.contains(e.target) || e.target.closest('#plus button, #me-menu button')) d.open = false;
 }));
-// szybki kod potrzebuje osobnego modelu: pobranie dopiero po zgodzie
+// szybki i lepszy kod potrzebują osobnych modeli: pobranie dopiero po zgodzie
 let pulling = false;
 async function needCoder() {
-  if (mode !== 'code' || $('#coding').value !== 'szybki' || pulling) return;
+  const level = $('#coding').value;
+  const want = { szybki: ['fast', 'Szybkie kodowanie potrzebuje modelu Qwen2.5-Coder 7B (4,7 GB)'], lepszy: ['best', 'Lepsze kodowanie potrzebuje modelu Qwen3.5 4B (3,3 GB)'] }[level];
+  if (mode !== 'code' || !want || pulling) return;
   try {
-    if ((await (await fetch('api/coder')).json()).fast) return;
-    if (!await ask('Szybkie kodowanie potrzebuje modelu Qwen2.5-Coder 7B (4,7 GB). Pobrać? Do tego czasu koduje mądry.', 'Pobierz') || pulling) return;
+    if ((await (await fetch('api/coder')).json())[want[0]]) return;
+    if (!await ask(want[1] + '. Pobrać? Do tego czasu koduje inny model.', 'Pobierz') || pulling) return;
     pulling = true;
-    const res = await fetch('api/coder', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    const res = await fetch('api/coder', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ level }) });
     const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
     let buf = '', ok = false;
     for (;;) {
@@ -1012,7 +1014,7 @@ async function needCoder() {
       }
     }
     if (!ok) throw new Error('pobieranie przerwane');
-    tell('Szybki model do kodu jest gotowy.');
+    tell('Model do kodu jest gotowy.');
   } catch (e) { tell('Nie udało się pobrać modelu: ' + e.message); }
   pulling = false;
   $('#pulling').textContent = '';

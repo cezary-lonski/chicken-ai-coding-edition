@@ -46,7 +46,14 @@ CODE_HINT = " Jesteś w trybie kodowania: dawaj kompletny, działający kod w bl
 TALK = {"szybki": "qwen2.5-coder:3b", "normalny": "qwen2.5vl:7b", "madry": "qwen2.5-coder:14b"}
 CODER = "qwen2.5-coder:14b"
 CODER_FAST = "qwen2.5-coder:7b"  # mieści się cały na karcie 8 GB
-OURS = set(TALK.values()) | {CODER, CODER_FAST}
+CODER_BEST = "qwen3.5:4b"  # „lepszy”: ładniejsze gry, też cały na karcie
+OURS = set(TALK.values()) | {CODER, CODER_FAST, CODER_BEST}
+
+def quiet(payload):
+    """Qwen3.5 domyślnie najpierw długo „myśli” i nic nie widać, więc to wyłączamy."""
+    if payload["model"] == CODER_BEST:
+        payload["think"] = False
+    return payload
 
 def installed_models():
     with urllib.request.urlopen(OLLAMA + "/api/tags", timeout=5) as r:
@@ -55,14 +62,14 @@ def installed_models():
 def context(model, messages=()):
     """Pamięć rozmowy. Przy 4096 model do czatu mieści się cały na karcie 8 GB (ok. 2,5x szybciej niż przy 8192);
     ta sama wartość we wszystkich zapytaniach, bo każda zmiana to przeładowanie modelu (ok. 15 s)."""
-    if "coder" in model or sum(len(str(m.get("content", ""))) for m in messages) > 6000:
+    if "coder" in model or model == CODER_BEST or sum(len(str(m.get("content", ""))) for m in messages) > 6000:
         return 8192
     return 4096
 
 def pick(mode, effort, coding=None):
     have = installed_models()
     if mode != "chat":
-        order = [CODER, CODER_FAST] if coding == "madry" else [CODER_FAST, CODER]
+        order = {"madry": [CODER, CODER_FAST, CODER_BEST], "lepszy": [CODER_BEST, CODER_FAST, CODER]}.get(coding, [CODER_FAST, CODER_BEST, CODER])
         return next((m for m in order if m in have), None)
     # gdy pobrano tylko część effortów, rozmawia tym, co jest
     order = [TALK.get(effort, TALK["normalny"]), TALK["normalny"], TALK["szybki"], TALK["madry"]]
@@ -99,7 +106,7 @@ def title(text, model):
         model = pick("chat", "normalny")
     ask = ("Nadaj krótki tytuł rozmowie, która zaczyna się od poniższej wiadomości: 2 do 4 słów po polsku, "
            "jak nagłówek (np. „Platformówka o kurczaku”). Odpowiedz samym tytułem.\n\nWiadomość: " + text)
-    body = json.dumps({"model": model, "prompt": ask, "stream": False, "options": {"num_ctx": context(model), "num_predict": 24, "temperature": 0.3}}).encode()
+    body = json.dumps(quiet({"model": model, "prompt": ask, "stream": False, "options": {"num_ctx": context(model), "num_predict": 24, "temperature": 0.3}})).encode()
     with urllib.request.urlopen(OLLAMA + "/api/generate", body, timeout=200) as r:
         lines = json.load(r)["response"].strip().splitlines()
     return lines[0].strip(' "\'„”*#.')[:40] if lines else ""
@@ -112,8 +119,8 @@ def assets(text, model):
            'Only solid objects that are visibly present and moving or collectable in the game. No meals, places, scenery, ground or ideas. '
            'Reply with JSON only: {"models": [{"name": "one Polish word", "prompt": "short description of this single object"}]}'
            '\n\nRequest: ' + text)
-    body = json.dumps({"model": model, "prompt": ask, "stream": False, "format": "json",
-                       "options": {"num_ctx": context(model), "num_predict": 250, "temperature": 0.2}}).encode()
+    body = json.dumps(quiet({"model": model, "prompt": ask, "stream": False, "format": "json",
+                             "options": {"num_ctx": context(model), "num_predict": 250, "temperature": 0.2}})).encode()
     with urllib.request.urlopen(OLLAMA + "/api/generate", body, timeout=300) as r:
         found = json.loads(json.load(r)["response"]).get("models", [])
     return [{"name": str(m["name"])[:30], "prompt": str(m.get("prompt") or m["name"])[:200]}
@@ -309,7 +316,7 @@ def plan(messages, model, path=None, facts=None):
     payload = {"model": model, "stream": False, "format": PLAN_STEP,
                "options": {"num_ctx": 8192, "temperature": 0.2, "num_predict": 900},
                "messages": [{"role": "system", "content": system}] + messages[-10:]}
-    req = urllib.request.Request(OLLAMA + "/api/chat", json.dumps(payload).encode(), {"Content-Type": "application/json"})
+    req = urllib.request.Request(OLLAMA + "/api/chat", json.dumps(quiet(payload)).encode(), {"Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=900) as r:
         d = json.load(r)
     step = json.loads(d["message"]["content"])
@@ -340,7 +347,7 @@ def write_file(messages, model, path, tasks=(), piece=None, now=-1, draft=""):
     payload = {"model": model, "stream": True, "options": {"num_ctx": 12288, "temperature": 0.2, "num_predict": 6000},
                "messages": [{"role": "system", "content": "Jesteś programistą. Piszesz kompletne, działające pliki."}]
                            + [m for m in messages if m["role"] == "user"][-6:] + [{"role": "user", "content": ask}]}
-    req = urllib.request.Request(OLLAMA + "/api/chat", json.dumps(payload).encode(), {"Content-Type": "application/json"})
+    req = urllib.request.Request(OLLAMA + "/api/chat", json.dumps(quiet(payload)).encode(), {"Content-Type": "application/json"})
     text, tokens = "", 0
     with urllib.request.urlopen(req, timeout=1800) as r:
         for line in r:
@@ -552,7 +559,8 @@ class Handler(SimpleHTTPRequestHandler):
             return self.json(studio.status())
         if self.path == "/api/coder":
             try:
-                return self.json({"fast": CODER_FAST in installed_models()})
+                have = installed_models()
+                return self.json({"fast": CODER_FAST in have, "best": CODER_BEST in have})
             except OSError:
                 return self.json({"fast": False})
         if self.path == "/api/version":
@@ -596,7 +604,8 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
             self.end_headers()
             try:
-                body = json.dumps({"model": CODER_FAST}).encode()
+                asked = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                body = json.dumps({"model": CODER_BEST if asked.get("level") == "lepszy" else CODER_FAST}).encode()
                 with urllib.request.urlopen(urllib.request.Request(OLLAMA + "/api/pull", body), timeout=600) as r:
                     for line in r:
                         self.emit(json.loads(line))
@@ -713,7 +722,7 @@ class Handler(SimpleHTTPRequestHandler):
             payload = {"model": model, "stream": True, "options": options,
                        "messages": [{"role": "system", "content": system}]
                                    + body["messages"][-20:]}
-            req = urllib.request.Request(OLLAMA + "/api/chat", json.dumps(payload).encode(),
+            req = urllib.request.Request(OLLAMA + "/api/chat", json.dumps(quiet(payload)).encode(),
                                          {"Content-Type": "application/json"})
             with urllib.request.urlopen(req, timeout=600) as r:
                 said, count = "", 0
