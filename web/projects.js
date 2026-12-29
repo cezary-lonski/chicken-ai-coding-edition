@@ -148,7 +148,7 @@ async function showProjects() {
   const { projects } = await (await fetch('api/projects')).json();
   let rows = [];
   if (window.Konto?.uid()) rows = (await window.Konto.db().from('cloud_projects').select('id,name,updated_at,files')).data || [];
-  note.textContent = paid() ? space(await info()) + ` · projekty w chmurze: ${rows.length} z 3` : '';
+  note.textContent = paid() ? space(await info()) + ` · projekty w chmurze: ${rows.length}${window.Konto.plan() === 'ultra' ? ' (bez limitu)' : ' z 3'}` : '';
   for (const p of projects) {
     const card = el('div', 'card'), row = el('div');
     row.append(button('Otwórz', guard(() => use(p))),

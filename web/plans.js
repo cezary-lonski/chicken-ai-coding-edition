@@ -14,7 +14,7 @@ const PLANS = {
   max: { name: 'Max', about: 'Większe limity i przeglądarka', price: { tydzien: 1500, miesiac: 5000 },
     from: 'Pro', gives: ['Wbudowana przeglądarka, którą obsługuje AI', '3 razy więcej limitu niż Pro'] },
   ultra: { name: 'Ultra', about: 'Bez limitu', price: { tydzien: 3000, miesiac: 10000 },
-    from: 'Max', gives: ['Bez limitu tokenów', 'Zlecenia z telefonu na ten komputer'] }
+    from: 'Max', gives: ['Bez limitu tokenów', 'Zlecenia z telefonu na ten komputer', 'Projekty w chmurze bez limitu (liczy się tylko miejsce)'] }
 };
 const TEAMS = {
   max: { name: 'Team Max', about: 'Dla 3 osób', price: { tydzien: 4000, miesiac: 12000 }, gives: ['3 konta z planem Max', 'Ty płacisz i zapraszasz', 'Każdy ma własne rozmowy i limit'] },
