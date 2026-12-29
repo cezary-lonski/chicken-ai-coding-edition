@@ -296,10 +296,31 @@ class Play(SimpleHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
+def find_game(text):
+    """Gra z folderu, gdy czat jeszcze żadnej nie zapisał: najpierw po nazwie z wiadomości, potem najnowsza."""
+    root, found = folder(), []
+    if not root:
+        return ""
+    for base, dirs, files in os.walk(root):
+        depth = os.path.relpath(base, root).count(os.sep)
+        dirs[:] = [d for d in dirs if depth < 3 and not d.startswith(".") and d != "node_modules"]
+        found += [os.path.join(base, f) for f in files if f.lower().endswith((".html", ".htm"))]
+        if len(found) > 2000:
+            break
+    if not found:
+        return ""
+    words = [w[:3] for w in re.findall(r"\w{3,}", text.lower()) if not re.match(r"(odpal|uruchom|otw|w[lł][aą]cz|zagraj|poka|gr[eęaę]|prze|boczn|pros|tej)", w)]
+    def named(p):  # „o kocie” to folder kot: wystarczy wspólny początek słowa
+        parts = [n for n in re.split(r"[\\/.]", os.path.relpath(p, root).lower()) if n not in ("index", "html", "htm", "games", "gra")]
+        return max((len(os.path.commonprefix([w, n])) for w in re.findall(r"\w{3,}", text.lower()) if w[:3] in words
+                    for n in parts if len(os.path.commonprefix([w, n])) > 1), default=0)
+    best = max(found, key=lambda p: (named(p), os.path.getmtime(p)))
+    return os.path.relpath(best, root).replace("\\", "/")
+
 def play(path):
     """Adres, pod którym boczna przeglądarka otworzy grę z folderu."""
     global play_server
-    if not folder() or not os.path.isfile(inside(folder(), path)):
+    if not path or not folder() or not os.path.isfile(inside(folder(), path)):
         raise ValueError("Nie widzę pliku gry w wybranym folderze")
     if not play_server:
         play_server = ThreadingHTTPServer(("127.0.0.1", 0), Play)
@@ -713,7 +734,8 @@ class Handler(SimpleHTTPRequestHandler):
         if self.path == "/api/play":
             try:
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-                return self.json({"url": play(str(body["path"]))})
+                path = str(body.get("path") or "") or find_game(str(body.get("text") or ""))
+                return self.json({"url": play(path), "path": path})
             except Exception as e:
                 return self.json({"error": str(e)})
         if self.path == "/api/quit":  # zamknięcie okna zamyka też silnik Studia

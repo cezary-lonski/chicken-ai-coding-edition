@@ -836,21 +836,25 @@ function heard(chat, reply) {
 }
 
 // „odpal grę w przeglądarce” otwiera ostatnio zapisaną grę w bocznym panelu, zamiast ją przepisywać
-const PLAY = /^\s*(prosz[eę]\s+)?(odpal|uruchom|otw[oó]rz|w[lł][aą]cz|poka[zż])(\s+mi)?(\s+(t[eęaą]|now[aą]))?(\s+(gr[eęaę]|go|j[aą]))?(\s+(w|na)(\s+tej)?(\s+bocznej)?(\s+(przegl[aą]darce|przegl[aą]dark[eę]|boku)))?\s*[.!]?\s*$/iu;
+// krótka prośba o uruchomienie, bez słów o zmianach w kodzie
+const PLAY = /^\s*(prosz[eę]\s+)?(odpal|uruchom|otw[oó]rz|w[lł][aą]cz|poka[zż]|zagraj)(?!\p{L})/iu;
+const CODE_WORDS = /(?<!\p{L})(zr[oó]b|dodaj|popraw|zmie[nń]|napraw|napisz|[zż]eby|aby|by|kart[aęyeę]?|stron[aęyeę]|kod)(?!\p{L})|https?:\/\/|\.(pl|com)(?!\p{L})/iu;
+const wantsPlay = text => PLAY.test(text) && !CODE_WORDS.test(text) && !/d[zź]wi[eę]k|muzyk/i.test(text)
+  && text.trim().split(/\s+/).length <= 8 && (/gr[aęyeą]|przegl|boczn/i.test(text) || text.trim().split(/\s+/).length <= 2);
 function playCommand(text, clear) {
-  if (mode !== 'code' || !folder || !PLAY.test(text)) return null;
+  if (mode !== 'code' || !folder || !wantsPlay(text)) return null;
   const path = current?.messages.flatMap(m => m.steps || []).map(x => x.label).filter(x => /^Zapisuje .*\.html?$/i.test(x)).map(x => x.slice(9)).at(-1);
-  if (!path) return null;
   return (async () => {
+    if (!current) { current = { title: text.slice(0, 40), mode, messages: [], tokens: 0 }; chats.unshift(current); }
     const chat = current;
     let answer;
-    if (!['max', 'ultra'].includes(window.Konto?.plan())) answer = 'Przeglądarka jest od planu Max. Plik gry: ' + path;
+    if (!['max', 'ultra'].includes(window.Konto?.plan())) answer = 'Przeglądarka jest od planu Max.' + (path ? ' Plik gry: ' + path : '');
     else if (!window.chickenBrowser) answer = 'Boczna przeglądarka działa tylko w oknie aplikacji na komputerze.';
     else try {
-      const r = await (await fetch('api/play', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path }) })).json();
+      const r = await (await fetch('api/play', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: path || '', text }) })).json();
       if (r.error) throw new Error(r.error);
       window.chrome.webview.postMessage('browser:' + r.url);
-      answer = `Otworzyłem grę w bocznej przeglądarce (${path}). Kliknij w nią, żeby działały klawisze.`;
+      answer = `Otworzyłem grę w bocznej przeglądarce (${r.path}). Kliknij w nią, żeby działały klawisze.`;
     } catch (e) { answer = 'Błąd: ' + e.message; }
     chat.messages.push({ role: 'user', content: text }, { role: 'assistant', content: answer, info: 'Przeglądarka' });
     clear();
