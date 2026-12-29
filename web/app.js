@@ -364,6 +364,7 @@ async function brief(text, kind, last) {
 }
 
 const extras = (plan, last) => ({ english: plan.prompt, source: plan.baza ? last?.url : '' });
+const CHANGE = /(zmie[nń]|zmian|popraw|dodaj|dorysuj|usu[nń]|za[lł][oó][zż]|za[lł]u[zż]|ubierz|pomaluj|kolor|zamiast|bez |niech|zr[oó]b|daj |bardziej|mniej|wi[eę]cej|szybciej|wolniej|g[lł]o[sś]niej|ciszej|weselsz|smutniej|d[lł]u[zż]sz|kr[oó]tsz|wi[eę]ksz|mniejsz|t[lł]o|inn[yaąe]|jeszcze raz|w nocy|w dzie[nń]|(?<!\p{L})(teraz|mu|jej)(?!\p{L}))/iu;
 const HERE = { obraz: 'Oto twój obraz', muzyka: 'Oto twoja muzyka', '3d': 'Oto twój model 3D' };
 
 // ordered: zlecił to model czatu, więc wiadomość użytkownika już jest w rozmowie
@@ -449,18 +450,30 @@ function intent(text) {
 }
 
 // „odpal chroma i wejdź na ...” — tylko z tego, co wpisał użytkownik, nigdy z odpowiedzi modelu
-function site(text) {
-  if (!/^\s*(?:(?:proszę|prosze|hej|teraz)[\s,]+)?(odpal|otwórz|otworz|włącz|wlacz|uruchom|wejdź|wejdz|wejć|wejdż)(?!\p{L})/iu.test(text)) return null;
+const OPEN = '(odpal|otwórz|otworz|włącz|wlacz|uruchom|wejdź|wejdz|wejć|wejdż)';
+const ACT = '(zagraj|pograj|sprawd[zź]|zobacz|przeczytaj|kliknij|poszukaj|znajd[zź]|przewi[nń]|naci[sś]nij|wpisz|graj)';
+const starts = (verbs, text) => new RegExp('^\\s*(?:(?:proszę|prosze|hej|teraz|a teraz|no)[\\s,]+)?' + verbs + '(?!\\p{L})', 'iu').test(text);
+
+// czy to polecenie dla przeglądarki? null: nie; '': sama przeglądarka (albo ta już otwarta strona); inaczej adres
+function site(text, browsing) {
+  const open = starts(OPEN, text), act = starts(ACT, text);
+  if (!open && !act) return null;
   const found = text.match(/https?:\/\/[^\s"]+|(?<![\w@.-])(?:[\w-]+\.)+(?:pl|com|net|org|io|dev|eu|app|gg|tv|edu|gov)(?![\w-])(?:\/[^\s"]*)?/i);
   if (found) { const url = found[0].replace(/[.,!?)]+$/, ''); return /^https?:/i.test(url) ? url : 'https://' + url; }
-  return /(?<!\p{L})(chrom|przegl[aą]dark)/iu.test(text) && !/(?<!\p{L})(kod|program|skrypt|gr[aęy])/iu.test(text) ? '' : null;
+  if (browsing && act) return '';  // „kliknij start” po wejściu na stronę
+  return /(?<!\p{L})(chrom|przegl[aą]dark)/iu.test(text) && !/(?<!\p{L})(kod|program|skrypt)/iu.test(text) ? '' : null;
 }
 
 async function browse(text, url, clear) {
   if (!['max', 'ultra'].includes(window.Konto?.plan())) return tell('Otwieranie stron w Chrome jest od planu Max.');
   const builtIn = window.chickenBrowser && window.chrome?.webview;  // stare okno i zwykła przeglądarka: Chrome
   const where = builtIn ? 'wbudowanej przeglądarce' : 'osobnym Chrome';
+  // samo „wejdź na …” tylko otwiera; reszta to zadanie, które AI wykonuje na stronie
+  const rest = text.replace(/https?:\/\/\S+|\S+\.(pl|com|net|org|io|dev|eu|app|gg|tv|edu|gov)\S*/gi, '')
+    .replace(new RegExp(OPEN + '|proszę|prosze|hej|teraz|chrom\\p{L}*|przegl[aą]dark\\p{L}*|stron\\p{L}*|(?<!\\p{L})(na|w|mi|moj\\p{L}*|t[eę])(?!\\p{L})', 'giu'), '');
+  const task = builtIn && /\p{L}{3}/u.test(rest);
   if (!await ask(url ? `Otworzyć ${url} w ${where} (bez Twojego konta)?` : `Otworzyć przeglądarkę (bez Twojego konta)?`, 'Otwórz') || busy) return;
+  if (task) return window.browserAgent(text, url, clear);
   if (!current) { current = { title: text.slice(0, 40), mode, messages: [], tokens: 0 }; chats.unshift(current); }
   const chat = current;
   let answer;
@@ -686,7 +699,7 @@ async function send(queued) {
   if (!text) return;
   const clear = () => { if (queued === undefined && $('#input').value.trim() === text) $('#input').value = ''; };
   if (/(z )?innego (komputera|urz[aą]dzenia)/i.test(text) && await window.Projects?.fromOtherDevice()) return;
-  const url = site(text);
+  const url = site(text, current?.messages.at(-1)?.info === 'Przeglądarka');
   if (url !== null) return browse(text, url, clear);
   const made = mode === 'chat' && intent(text);
   if (made) { clear(); return make(...made); }
@@ -697,7 +710,8 @@ async function send(queued) {
     return tell(limit + ' Poczekaj albo kup wyższy plan.');
   }
   // po wygenerowaniu „załóż mu skarpetkę” to poprawka, a „ok, dzięki” zwykła rozmowa
-  const previous = mode === 'chat' && lastMade(current?.messages);
+  // tylko wiadomość, która brzmi jak poprawka: inaczej po kołysance każde zdanie stawało się muzyką
+  const previous = mode === 'chat' && CHANGE.test(text) && !/https?:\/\//i.test(text) && lastMade(current?.messages);
   if (previous) {
     busy = new AbortController();
     const think = thinking(previous.kind === 'obraz' ? 'Patrzę na obraz…' : 'Myślę…');

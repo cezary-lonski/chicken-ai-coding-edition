@@ -5,6 +5,7 @@ using System.Drawing;
 using System.IO;
 using System.Net;
 using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -213,7 +214,25 @@ class ChickenAI : Form
         ShowSite(true);
         if (siteReady == null) siteReady = PrepareSite();
         await siteReady;
-        if (url.Length > 0) Open(url); else address.Focus();
+        if (url.Length > 0) Open(url);
+    }
+
+    // AI steruje stroną w panelu: aplikacja przysyła {"id":1,"method":"…","params":{…}}, a tylko te polecenia wolno wykonać
+    static readonly string[] Allowed = { "Runtime.evaluate", "Page.captureScreenshot", "Input.dispatchMouseEvent", "Input.dispatchKeyEvent", "Input.insertText" };
+
+    async Task Control(string message)
+    {
+        var head = Regex.Match(message, "^\\{\"id\":(\\d+),\"method\":\"([A-Za-z.]+)\",\"params\":");
+        if (!head.Success || Array.IndexOf(Allowed, head.Groups[2].Value) < 0) return;
+        string id = head.Groups[1].Value, reply;
+        try
+        {
+            await Browse("");
+            var args = message.Substring(head.Length, message.Length - head.Length - 1);
+            reply = "{\"id\":" + id + ",\"result\":" + await site.CoreWebView2.CallDevToolsProtocolMethodAsync(head.Groups[2].Value, args) + "}";
+        }
+        catch (Exception x) { reply = "{\"id\":" + id + ",\"error\":\"" + x.Message.Replace("\\", " ").Replace("\"", "'").Replace("\r", " ").Replace("\n", " ") + "\"}"; }
+        view.CoreWebView2.PostWebMessageAsString(reply);
     }
 
     async Task Start()
@@ -243,7 +262,9 @@ class ChickenAI : Form
             view.CoreWebView2.WebMessageReceived += async (s, e) =>
             {
                 var message = e.TryGetWebMessageAsString();
-                if (!e.Source.StartsWith(Url) || !message.StartsWith("browser:")) return;
+                if (!e.Source.StartsWith(Url)) return;
+                if (message.StartsWith("cdp:")) { await Control(message.Substring(4)); return; }
+                if (!message.StartsWith("browser:")) return;
                 try { await Browse(message.Substring(8)); }
                 catch (Exception x) { MessageBox.Show(this, "Przeglądarka nie wystartowała: " + x.Message); }
             };
