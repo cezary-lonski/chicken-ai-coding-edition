@@ -187,7 +187,7 @@ function message(m) {
     else if (!(m.live && m.making)) render(content, m.content);
     const steps = el('div');
     showSteps(steps, m.steps);
-    content.prepend(...(m.todo ? [Jak.todo(m.todo.plan, m.todo.at, true)] : []), ...steps.children, ...(m.notes || []).map(n => el('div', 'note', n)));
+    content.prepend(...(m.todo ? [Jak.todo(m.todo.plan, m.todo.at, true)] : []), ...steps.children, ...(m.notes || []).map(n => el('div', 'agent-note', n)));
     if (m.media) {
       const isImage = /\.(png|jpg)$/.test(m.media), is3d = m.media.endsWith('.glb');
       const out = el(isImage ? 'img' : is3d ? 'model-viewer' : 'audio', isImage ? 'made' : '');
@@ -677,7 +677,7 @@ async function agent(text, clear) {
     box.replaceChildren();
     if (plan.length) box.append(Jak.todo(plan, at));
     showSteps(box, reply.steps);
-    for (const n of reply.notes) box.append(el('div', 'note', n));
+    for (const n of reply.notes) box.append(el('div', 'agent-note', n));
     if (note) box.append(el('div', 'text', note));
     box.append(thinking(status));
     if (live) box.append(live);
