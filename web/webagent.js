@@ -52,6 +52,12 @@ async function click(n) {
   const at = await run(`(() => { const e = document.querySelector('[data-ck="${n | 0}"]'); if (!e) return null;
     e.scrollIntoView({ block: 'nearest' }); const r = e.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
   if (!at) return false;
+  // widać, gdzie AI klika: żółte kółka rozchodzą się z tego miejsca
+  await run(`(() => { for (const [delay, color] of [[0, '#fdb913'], [130, '#e59a0c']]) { const d = document.createElement('div');
+    d.style.cssText = 'position:fixed;left:${at.x - 24}px;top:${at.y - 24}px;width:48px;height:48px;border-radius:50%;border:4px solid ' + color + ';background:#fdb91333;pointer-events:none;z-index:2147483647;opacity:0';
+    document.documentElement.append(d);
+    d.animate([{ transform: 'scale(.2)', opacity: 1 }, { transform: 'scale(1.6)', opacity: 0 }], { duration: 650, delay, easing: 'ease-out' }).onfinish = () => d.remove(); } })()`);
+  await sleep(350);
   for (const type of ['mousePressed', 'mouseReleased']) await cdp('Input.dispatchMouseEvent', { type, ...at, button: 'left', clickCount: 1 });
   return true;
 }

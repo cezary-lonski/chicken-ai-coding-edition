@@ -269,3 +269,54 @@ main.paging #log,main.paging footer{display:none}
 .people{display:flex;flex-direction:column;gap:8px}
 .team-box.invite{flex-direction:row;align-items:center;border-color:var(--accent);background:#fdf1c6}.invite span{flex:1;font-weight:600}
 .wallet{color:var(--dim)}#upgrade-msg{margin:0;padding:8px 22px;text-align:center;border-top:1px solid var(--line)}#upgrade-msg:empty{display:none}
+/* animacje */
+.copied[data-ic]::before{--ic:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 13l4 4L19 7'/%3E%3C/svg%3E");background:#3f9d4c;animation:tick .45s cubic-bezier(.3,1.8,.5,1)}
+.copied{position:relative;animation:tick .35s ease}
+.copied::after{content:"Skopiowano!";position:absolute;left:50%;bottom:100%;translate:-50% 0;background:var(--ink);color:var(--bg);font:12px "Segoe UI",sans-serif;padding:3px 9px;border-radius:8px;white-space:nowrap;pointer-events:none;z-index:9;animation:bubble 1.4s ease both}
+.code .copied::after,#panel .copied::after{bottom:auto;top:100%}
+@keyframes tick{0%{transform:scale(.6)}60%{transform:scale(1.2)}}
+@keyframes bubble{0%{opacity:0;transform:translateY(6px) scale(.8)}15%,80%{opacity:1;transform:none}100%{opacity:0;transform:translateY(-8px)}}
+.toast{position:fixed;z-index:30;top:14px;left:50%;translate:-50% 0;display:flex;align-items:center;gap:12px;width:min(420px,92vw);padding:11px 16px 14px;background:var(--card);border:1px solid var(--line);border-radius:16px;box-shadow:0 14px 40px #33261a33;overflow:hidden;cursor:pointer;animation:drop .5s cubic-bezier(.2,1.4,.4,1) both}
+.toast.out{animation:lift .3s ease-in both}
+.toast img{width:36px;height:36px;object-fit:contain;animation:hello .8s ease .3s}
+.toast div{min-width:0}.toast b,.toast small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.toast i{position:absolute;left:0;bottom:0;height:4px;width:100%;background:var(--accent);transform-origin:left;animation:drain 4.5s linear both}
+@keyframes drop{from{opacity:0;transform:translateY(-120%)}}
+@keyframes lift{to{opacity:0;transform:translateY(-120%)}}
+@keyframes drain{to{transform:scaleX(0)}}
+@keyframes hello{25%{transform:rotate(-14deg) scale(1.1)}60%{transform:rotate(12deg)}}
+button{transition:background .15s,transform .12s}
+button:active:not(:disabled){transform:scale(.95)}
+#upgrade[open],#account[open],#games[open],#studio[open],#preview[open],#project[open]{animation:pop .28s cubic-bezier(.2,1.3,.4,1)}
+dialog[open]::backdrop{animation:fade .25s ease}
+.menu[open]>div{animation:menu .18s ease-out}
+#panel:not([hidden]){animation:side .3s cubic-bezier(.2,.9,.3,1)}
+.card,.plan-card,#gallery button{animation:in .35s ease-out backwards}
+.card:nth-child(2),.plan-card:nth-child(2){animation-delay:.06s}.card:nth-child(3){animation-delay:.12s}.card:nth-child(n+4){animation-delay:.18s}
+.plan-card{transition:transform .2s,box-shadow .2s}.plan-card:hover{transform:translateY(-4px);box-shadow:0 14px 34px #33261a1f}
+nav div{transition:background .15s,padding .15s}nav div:hover{padding-left:14px}
+@keyframes pop{from{opacity:0;transform:translateY(14px) scale(.94)}}
+@keyframes fade{from{opacity:0}}
+@keyframes menu{from{opacity:0;transform:translateY(8px) scale(.97)}}
+@keyframes side{from{opacity:0;transform:translateX(60px)}}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important}.toast i{animation:none}}
+.coins{position:fixed;z-index:31;left:50%;bottom:110px;background:var(--accent);color:#fff;font-weight:700;padding:9px 18px;border-radius:999px;box-shadow:0 8px 24px #e59a0c66;pointer-events:none;animation:coins 2.2s cubic-bezier(.4,0,.2,1) both}
+@keyframes coins{0%{opacity:0;transform:translate(-50%,30px) scale(.4)}18%{opacity:1;transform:translate(-50%,0) scale(1.15)}28%,70%{opacity:1;transform:translate(-50%,0)}100%{opacity:0;transform:translate(-45vw,90px) scale(.4)}}
+/* pytania, makiety, lista zadań, pamięć */
+.question{margin:10px 0;border:1px solid var(--accent);border-radius:16px;background:var(--card);padding:14px 16px;font:14px/1.45 "Segoe UI",sans-serif;animation:in .3s ease-out;white-space:normal}
+.question b{display:block;margin-bottom:8px;font-size:15px}
+.question>div{display:flex;flex-direction:column;gap:6px}
+.question button{display:flex;gap:10px;align-items:center;text-align:left;border-radius:11px;padding:9px 12px}
+.question button i{width:22px;height:22px;flex:none;border-radius:6px;display:grid;place-items:center;background:var(--soft);font-size:12px}
+.question button:hover{border-color:var(--accent)}.question small{display:block;margin-top:8px}
+.msg:not(:last-child) .question button{opacity:.5;pointer-events:none}
+.mockup{margin:10px 0;border:1px solid var(--line);border-radius:14px;overflow:hidden;background:#fff;white-space:normal;font:13px "Segoe UI",sans-serif}
+.mockup-head{display:flex;gap:8px;align-items:center;padding:5px 8px 5px 12px;background:var(--side);border-bottom:1px solid var(--line)}
+.mockup-head span{flex:1;color:var(--dim)}.mockup-head button{border:0;background:none}
+.mockup iframe{display:block;width:100%;height:340px;border:0}.mockup.big iframe{height:75vh}
+.todo{list-style:none;margin:4px 0 10px;padding:10px 14px;border:1px solid var(--line);border-radius:12px;background:var(--card);font:13.5px/1.5 "Segoe UI",sans-serif;white-space:normal}
+.todo li{position:relative;padding:2px 0 2px 26px;color:var(--dim)}
+.todo li::before{content:"";position:absolute;left:0;top:6px;width:12px;height:12px;border-radius:50%;border:2px solid var(--line)}
+.todo li.ok{text-decoration:line-through}.todo li.ok::before{content:"✓";border-color:#3f9d4c;color:#3f9d4c;font:700 9px/12px sans-serif;text-align:center}
+.todo li.now{color:var(--ink);font-weight:600}.todo li.now::before{border-style:dotted;border-width:3px;border-color:var(--accent);animation:spin 1.6s linear infinite}
+.fact{display:flex;align-items:center;gap:8px;padding:3px 0}.fact span{flex:1;overflow-wrap:anywhere}.fact .round{width:26px;height:26px}

@@ -21,6 +21,15 @@ window.Konto = {
   uid: () => profile?.id,
   wallet: () => profile?.portfel || 0,
   refresh: () => refresh(),
+  // monetki za pracę: kwotę i dzienny limit pilnuje baza, tu tylko prośba i animacja
+  async earn(za) {
+    if (!db || !profile) return;
+    const { data, error } = await db.rpc('zarobek', { za });
+    if (error || !data) return;
+    profile.portfel += data;
+    draw();
+    window.Fx?.coins(data);
+  },
   addTokens(n) { localStorage.setItem(usageKey(), JSON.stringify([...usage(), [Date.now(), n]])); draw(); },
   blocked() {
     const [h3, week] = PLANS[plan()];

@@ -22,21 +22,28 @@ function icon(name, e) { e.dataset.ic = name; return e; }  // rysunek ikony jest
 // born: pozycja słowa w tekście -> kiedy się pokazało (świeże słowa dostają animację)
 function render(box, text, born) {
   box.replaceChildren();
+  const asks = window.Jak && !born ? Jak.questions(text) : [];
   let at = 0;
   text.split('```').forEach((part, i) => {
     const start = at;
     at += part.length + 3;
-    if (i % 2 === 0) { if (part.trim()) box.append(words(part.trim(), start + part.length - part.trimStart().length, born)); return; }
+    if (i % 2 === 0) {
+      const shown = window.Jak ? Jak.hide(part) : part;
+      if (shown.trim()) box.append(words(shown.trim(), start + shown.length - shown.trimStart().length, born));
+      return;
+    }
     const nl = part.indexOf('\n');
-    const lang = part.slice(0, Math.max(nl, 0)).trim() || 'kod';
+    const lang = part.slice(0, Math.max(nl, 0)).trim().replace(/:+$/, '') || 'kod';
     const code = part.slice(nl + 1).replace(/\n$/, '');
     if (born) { box.append(coding(code)); return; }  // w trakcie pisania kodu nie pokazujemy
+    if (window.Jak && ['mockup', 'svg'].includes(lang.toLowerCase())) { box.append(Jak.mockup(code, lang.toLowerCase())); return; }
     if (lang.toLowerCase() === 'html') { box.append(artifact(code)); return; }
     const wrap = el('div', 'code'), head = el('div');
     head.append(el('span', '', lang), icon('copy', button('Kopiuj', () => navigator.clipboard.writeText(code))));
     wrap.append(head, el('pre', '', code));
     box.append(wrap);
   });
+  asks.forEach(q => box.append(Jak.askCard(q)));
 }
 
 // strona lub gra: karta w rozmowie, a całość w panelu obok
@@ -178,7 +185,7 @@ function message(m) {
     render(content, m.content);
     const steps = el('div');
     showSteps(steps, m.steps);
-    content.prepend(...steps.children);
+    content.prepend(...(m.todo ? [Jak.todo(m.todo.plan, m.todo.at)] : []), ...steps.children);
     if (m.media) {
       const isImage = /\.(png|jpg)$/.test(m.media), is3d = m.media.endsWith('.glb');
       const out = el(isImage ? 'img' : is3d ? 'model-viewer' : 'audio', isImage ? 'made' : '');
@@ -434,6 +441,7 @@ function close(a, b) {
   return rest(1, 0) || rest(0, 1) || rest(1, 1) || (a[i] === b[i + 1] && a[i + 1] === b[i] && rest(2, 2));
 }
 function intent(text) {
+  if (/(?<!\p{L})(makiet|mockup|mock-up|wireframe)/iu.test(text)) return null;  // makietę rysuje model w rozmowie
   const slash = text.match(/^\/(obraz|muzyk\S*|3d)\s+(.+)/is);
   if (slash) return [{ obraz: 'obraz', '3d': '3d' }[slash[1].toLowerCase()] || 'muzyka', slash[2]];
   const m = text.match(/^\s*(?:(?:proszę|prosze|hej|a teraz|teraz)[\s,]+)?(\p{L}+)\s+(?:(?:mi|nam)\s+)?(.+)/isu);
@@ -611,8 +619,8 @@ async function agent(text, clear) {
   busy = new AbortController();
   paintSend();
   const history = chat.messages.map(({ role, content }) => ({ role, content }));
-  const paint = () => { box.replaceChildren(); showSteps(box, reply.steps); if (note) box.append(el('div', 'text', note)); box.append(thinking(doing(text))); $('#log').scrollTop = $('#log').scrollHeight; };
-  let tokens = 0, repeats = 0, answering = false;
+  const paint = () => { box.replaceChildren(); if (plan.length) box.append(Jak.todo(plan, at)); showSteps(box, reply.steps); if (note) box.append(el('div', 'text', note)); box.append(thinking(doing(text))); $('#log').scrollTop = $('#log').scrollHeight; };
+  let tokens = 0, repeats = 0, answering = false, plan = [], at = 0;
   const written = new Map();
   try {
     for (let i = 0; ; i++) {
@@ -623,7 +631,7 @@ async function agent(text, clear) {
       }
       if (i === 15) { reply.content = 'Zrobiłem 15 kroków i się zatrzymuję. Napisz „dalej”, jeśli mam kontynuować.'; break; }
       paint();
-      const r = await post('api/agent/step', { messages: history, coding: $('#coding').value }, busy.signal);
+      const r = await post('api/agent/step', { messages: history, coding: $('#coding').value, memory: window.Jak?.facts() }, busy.signal);
       if (r.error) throw new Error(r.error);
       const s = r.step;
       tokens += r.tokens;
@@ -632,7 +640,10 @@ async function agent(text, clear) {
       if (queue.length && !intent(queue[0])) continue;
       if (answering) { note = s.say || ''; answering = false; }
       history.push({ role: 'assistant', content: JSON.stringify(s) });
-      if (s.action === 'done') { reply.content = s.say; break; }
+      if (!plan.length && Array.isArray(s.plan) && s.plan.length > 1) plan = s.plan.slice(0, 8).map(String);
+      if (Number.isInteger(s.at)) at = Math.max(at, Math.min(s.at, plan.length - 1));
+      if (s.action === 'ask') { plan = []; reply.content = `[[PYTANIE: ${[s.say, ...(s.options || [])].map(o => String(o).replace(/[\]|\n]/g, ' ')).join(' | ')}]]`; break; }
+      if (s.action === 'done') { at = plan.length; reply.content = s.say; break; }
       if (s.action === 'write' && written.get(s.path) === s.content) {
         if (++repeats === 2) { reply.content = s.say; break; }  // zapętlił się, kończymy
         history.push({ role: 'user', content: 'Wynik:\nTen plik ma już dokładnie tę treść. Nie zapisuj go ponownie: uruchom go (run) albo zakończ (done).' });
@@ -656,6 +667,7 @@ async function agent(text, clear) {
     reply.content = e.name === 'AbortError' ? '(zatrzymano)' : 'Błąd: ' + e.message;
   }
   busy = null;
+  if (plan.length) reply.todo = { plan, at };
   if (tokens) { chat.tokens += tokens; reply.info += ' · ' + tokens + ' tokenów'; }
   chat.messages.push(reply);
   save(); draw();
@@ -696,11 +708,28 @@ function heard(chat, reply) {
   return { text, box: message(reply).children[0] };
 }
 
+// za co należą się monetki: gotowy plik z generatora albo napisany kod
+function earned(m) {
+  const file = String(m.media || '');
+  if (/\.(png|jpg)$/.test(file)) return 'obraz';
+  if (/\.(flac|mp3|wav)$/.test(file)) return 'muzyka';
+  if (/\.glb$/.test(file)) return '3d';
+  const wrote = m.steps?.some(s => s.label.startsWith('Zapisuje ') && !s.label.endsWith('(odrzucone)'));
+  return wrote || /```[\s\S]{80,}?```/.test(m.content) ? 'kod' : '';
+}
+
 // jedna praca naraz; po niej model bierze następną wiadomość z kolejki
 async function work(job) {
   working = true;
+  const before = current?.messages.at(-1);
   try { await job(); }
   finally {
+    const last = current?.messages.at(-1);
+    if (last && last !== before && last.role === 'assistant' && last.content !== '(zatrzymano)') {
+      window.Fx?.answered(last);
+      const za = earned(last);
+      if (za) window.Konto?.earn(za);
+    }
     working = false;
     busy = null;
     const next = queue.shift();
@@ -727,6 +756,13 @@ async function send(queued) {
   if (!text) return;
   const clear = () => { if (queued === undefined && $('#input').value.trim() === text) $('#input').value = ''; };
   if (/(z )?innego (komputera|urz[aą]dzenia)/i.test(text) && await window.Projects?.fromOtherDevice()) return;
+  const fact = window.Jak?.remember(text);
+  if (fact) {
+    if (!current) { current = { title: text.slice(0, 40), mode, messages: [], tokens: 0 }; chats.unshift(current); }
+    current.messages.push({ role: 'user', content: text }, { role: 'assistant', content: 'Zapamiętałem: ' + fact + '\nMożesz to usunąć w Ustawieniach.', info: 'Pamięć' });
+    clear(); save(); draw();
+    return;
+  }
   const tab = window.chickenBrowser && window.tabCommand?.(text, clear);
   if (tab) return tab;
   // przeglądarka była przed chwilą w użyciu: „załóż konto” dotyczy tej strony, nawet po zwykłej odpowiedzi w międzyczasie
@@ -788,7 +824,7 @@ async function send(queued) {
     }
     const res = await fetch('api/chat', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: busy.signal,
-      body: JSON.stringify({ mode: use, effort: $('#effort').value, coding: $('#coding').value, messages: history })
+      body: JSON.stringify({ mode: use, effort: $('#effort').value, coding: $('#coding').value, memory: window.Jak?.facts(), messages: history })
     });
     if (!res.ok) throw new Error('Serwer odpowiedział ' + res.status);
     const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();

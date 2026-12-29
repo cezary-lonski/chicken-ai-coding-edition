@@ -39,6 +39,14 @@ class ChickenAI : Form
     [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr window);
     [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr window, int command);
+    [StructLayout(LayoutKind.Sequential)] struct FlashInfo { public uint size; public IntPtr window; public uint flags, count, timeout; }
+    [DllImport("user32.dll")] static extern bool FlashWindowEx(ref FlashInfo info);
+    // wysuwanie przeglądarki
+    readonly System.Windows.Forms.Timer slide = new System.Windows.Forms.Timer { Interval = 15 };
+    readonly Stopwatch slideClock = new Stopwatch();
+    readonly HashSet<object> loading = new HashSet<object>();
+    int siteWidth, slideFrom, slideTo;
+    bool showing;
 
     ChickenAI()
     {
@@ -75,6 +83,7 @@ class ChickenAI : Form
             BeginInvoke(new Action(Close));
         };
         FormClosed += (s, e) => { if (started) Get("api/quit", "{}"); };
+        slide.Tick += Slide;
     }
 
     static string Get(string path, string post = null)
@@ -256,6 +265,8 @@ class ChickenAI : Form
         };
         // strony z internetu nie mają czego szukać w samej aplikacji
         core.NavigationStarting += (s, e) => { if (e.Uri.Contains("//127.0.0.1:8737") || e.Uri.Contains("//localhost:8737")) e.Cancel = true; };
+        core.NavigationStarting += (s, e) => { if (!e.Cancel) { loading.Add(core); Push(); } };
+        core.NavigationCompleted += (s, e) => { loading.Remove(core); Push(); };
         core.SourceChanged += (s, e) => Push();
         core.HistoryChanged += (s, e) => Push();
         core.DocumentTitleChanged += (s, e) => Push();
@@ -314,13 +325,29 @@ class ChickenAI : Form
         var url = core == null || core.Source == "about:blank" ? "" : core.Source;
         bar.CoreWebView2.PostWebMessageAsString("{\"tabs\":" + Titles() + ",\"active\":" + active + ",\"url\":" + Quote(url)
             + ",\"back\":" + (core != null && core.CanGoBack ? "true" : "false")
-            + ",\"forward\":" + (core != null && core.CanGoForward ? "true" : "false") + "}");
+            + ",\"forward\":" + (core != null && core.CanGoForward ? "true" : "false")
+            + ",\"loading\":" + (core != null && loading.Contains(core) ? "true" : "false") + "}");
     }
 
     void ShowSite(bool show)
     {
-        if (show && !pane.Visible) pane.Width = ClientSize.Width * 45 / 100;
-        pane.Visible = splitter.Visible = show;
+        if (show == showing) return;
+        showing = show;
+        if (!show && !slide.Enabled) siteWidth = pane.Width;  // szerokość ustawiona przez użytkownika wraca
+        if (show && !pane.Visible) { pane.Width = 1; pane.Visible = splitter.Visible = true; }
+        slideFrom = pane.Width;
+        slideTo = !show ? 1 : siteWidth > 1 ? siteWidth : ClientSize.Width * 45 / 100;
+        slideClock.Restart();
+        slide.Start();
+    }
+
+    void Slide(object sender, EventArgs e)
+    {
+        var t = Math.Min(1.0, slideClock.ElapsedMilliseconds / 220.0);
+        pane.Width = slideFrom + (int)((slideTo - slideFrom) * (1 - Math.Pow(1 - t, 3)));
+        if (t < 1) return;
+        slide.Stop();
+        if (!showing) pane.Visible = splitter.Visible = false;
     }
 
     void Open(string url)
@@ -396,6 +423,13 @@ class ChickenAI : Form
             {
                 var message = e.TryGetWebMessageAsString();
                 if (!e.Source.StartsWith(Url)) return;
+                if (message == "flash")  // odpowiedź gotowa, a okno w tle: mruga na pasku zadań
+                {
+                    var flash = new FlashInfo { window = Handle, flags = 14 };
+                    flash.size = (uint)Marshal.SizeOf(flash);
+                    FlashWindowEx(ref flash);
+                    return;
+                }
                 if (message.StartsWith("cdp:")) { await Control(message.Substring(4)); return; }
                 if (!message.StartsWith("browser:")) return;
                 try { await Browse(message.Substring(8)); }

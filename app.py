@@ -23,6 +23,23 @@ GEN_HINT = (" Masz generatory obrazów, muzyki i modeli 3D. Gdy użytkownik chce
             "W opisie napisz po polsku, co ma powstać, uwzględniając wcześniejszą rozmowę (np. „a teraz niebieskie”). "
             "Na zwykłe pytania, prośby o tekst i o kod odpowiadaj normalnie, bez tego polecenia. "
             "Nie generuj, gdy użytkownik prosi o zagranie, wejście na stronę, sprawdzenie czegoś albo rozmowę.")
+# pytania z przyciskami i makiety rysuje aplikacja, gdy model użyje tych znaczników
+DO_HINT = (" Umiesz pisać strony, gry i programy (kod w bloku) i nigdy nie odmawiasz takiej prośby ani pomocy w wyborze. "
+           "Strona, gra i program to zawsze kod w bloku, nigdy polecenie [[GENERUJ]], nawet gdy mają być o kimś lub o czymś. "
+           "Na prośbę o makietę, mockup lub projekt ekranu narysuj ją w bloku ```mockup: sam HTML i CSS, bez skryptów, ładnie i z polskimi napisami.")
+# mały model pytałby o wszystko, więc o pytaniu słyszy tylko przy krótkiej prośbie na początku rozmowy
+ASK_HINT = (" Gdy w prośbie brakuje najważniejszej rzeczy (np. o czym ma być strona, dla kogo prezent), odpowiedz wyłącznie jedną linią: "
+            "[[PYTANIE: treść pytania | opcja | opcja | opcja]]. Przykład: „zrób mi stronę” → [[PYTANIE: O czym ma być strona? | O mnie | Sklep | Blog o zwierzętach]]. "
+            "Przykład: „pomóż wybrać prezent” → [[PYTANIE: Co ta osoba lubi? | Gry | Sport | Gotowanie]]. Gdy prośba jest jasna, nie pytaj, tylko ją wykonaj.")
+
+def hints(messages):
+    short = len(messages) == 1 and len(str(messages[-1].get("content", "")).split()) <= 6
+    return DO_HINT + (ASK_HINT if short else "")
+
+def memory(facts):
+    lines = [str(f)[:300] for f in (facts if isinstance(facts, list) else [])][-30:]
+    return "\nUżytkownik prosił, żebyś pamiętał: " + "; ".join(lines) if lines else ""
+
 CODE_HINT = " Jesteś w trybie kodowania: dawaj kompletny, działający kod w blokach z nazwą języka. Gry i strony rób jako jeden plik HTML."
 
 # modele z listu: rozmowa wg effortu, kodowanie zawsze mądrym
@@ -188,9 +205,11 @@ FOLDER_FILE = os.path.join(os.path.dirname(WEB), "folder.txt")
 AGENT = ("Jesteś Chicken AI Code, agentem programistycznym. Pracujesz w folderze użytkownika na Windows. "
          "Odpowiadasz zawsze jednym krokiem w JSON: say (krótko po polsku, co robisz), action i pola tej akcji. "
          "list: pliki w folderze. read: path. write: path i content (zawsze cały plik). run: command (PowerShell). "
-         "done: koniec, w say napisz wynik. Najpierw obejrzyj pliki, które chcesz zmienić. Nie udawaj, że coś zrobiłeś.")
+         "done: koniec, w say napisz wynik. ask: gdy nie wiadomo, co i w którym pliku zrobić (np. samo „popraw to”), w say pytanie, w options 2-4 odpowiedzi. "
+         "Przy zadaniu na kilka kroków daj w pierwszym kroku plan (krótkie punkty), a potem w at numer punktu, który robisz (od 0). Najpierw obejrzyj pliki, które chcesz zmienić. Nie udawaj, że coś zrobiłeś.")
 STEP = {"type": "object", "required": ["say", "action"], "properties": {
-    "say": {"type": "string"}, "action": {"enum": ["list", "read", "write", "run", "done"]},
+    "say": {"type": "string"}, "action": {"enum": ["list", "read", "write", "run", "ask", "done"]},
+    "plan": {"type": "array", "items": {"type": "string"}}, "at": {"type": "integer"}, "options": {"type": "array", "items": {"type": "string"}},
     "path": {"type": "string"}, "content": {"type": "string"}, "command": {"type": "string"}}}
 
 def folder():
@@ -260,11 +279,13 @@ def tool(step):
         return f"kod {r.returncode}\n{(r.stdout + r.stderr)[-4000:]}"
     raise ValueError("Nieznana akcja")
 
-def agent_step(messages, model):
+def agent_step(messages, model, facts=None):
     if len(messages) > 20:
         messages = messages[:1] + messages[-19:]  # zadanie zostaje, starsze kroki wypadają
-    payload = {"model": model, "stream": False, "format": STEP, "options": {"num_ctx": 8192, "temperature": 0.2},
-               "messages": [{"role": "system", "content": AGENT}] + messages}
+    # listę zadań wymuszamy w pierwszym kroku, bo sam model ją pomija
+    schema = dict(STEP, required=STEP["required"] + ["plan"]) if len(messages) == 1 else STEP
+    payload = {"model": model, "stream": False, "format": schema, "options": {"num_ctx": 8192, "temperature": 0.2},
+               "messages": [{"role": "system", "content": AGENT + memory(facts)}] + messages}
     req = urllib.request.Request(OLLAMA + "/api/chat", json.dumps(payload).encode(), {"Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=1800) as r:
         d = json.load(r)
@@ -538,7 +559,7 @@ class Handler(SimpleHTTPRequestHandler):
                 model = pick("code", None, body.get("coding"))
                 if not model:
                     raise ValueError("Brakuje modelu do kodu")
-                return self.json(agent_step(body["messages"], model))
+                return self.json(agent_step(body["messages"], model, body.get("memory")))
             except Exception as e:
                 return self.json({"error": str(e)})
         if self.path == "/api/assets":
@@ -593,7 +614,7 @@ class Handler(SimpleHTTPRequestHandler):
         try:
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             model = pick(body.get("mode"), body.get("effort"), body.get("coding"))
-            system = BASE + (GEN_HINT if body.get("mode") == "chat" else CODE_HINT)
+            system = BASE + (GEN_HINT if body.get("mode") == "chat" else CODE_HINT) + hints(body["messages"]) + memory(body.get("memory"))
             if not model:
                 return self.emit({"text": "Brakuje modelu do tego zadania. Uruchom instalator ChickenAICoding-Setup.exe."})
             self.emit({"model": model})

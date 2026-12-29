@@ -21,6 +21,16 @@
   #bottom { height: 46px; }
   #address { flex: 1; min-width: 0; height: 34px; border: 1.5px solid #e4dac3; border-radius: 17px; background: #fff; padding: 0 16px; font: inherit; color: inherit; outline: 0; user-select: text; }
   #address:focus { border-color: #fdb913; box-shadow: 0 0 0 3px #fdb91333; }
+  button { transition: background .15s, transform .12s; }
+  button:active:not(:disabled) { transform: scale(.88); }
+  .tab { transition: background .2s, box-shadow .2s; }
+  .tab.born { animation: born .3s cubic-bezier(.2,1.4,.4,1); }
+  @keyframes born { from { opacity: 0; flex-basis: 40px; transform: translateY(10px); } }
+  #loading { position: fixed; left: 0; bottom: 0; height: 3px; width: 35%; border-radius: 3px; background: #e59a0c; opacity: 0; }
+  body.loading #loading { opacity: 1; animation: run 1s ease-in-out infinite; }
+  @keyframes run { from { transform: translateX(-100%); } to { transform: translateX(290%); } }
+  body.loading #reload svg { animation: spin .8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
 </style>
 <div class="row" id="top">
   <div id="tabs"></div>
@@ -33,6 +43,7 @@
   <button class="round" id="reload" title="Odśwież"><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/></svg></button>
   <input id="address" placeholder="Wpisz adres albo czego szukasz" spellcheck="false" autocomplete="off">
 </div>
+<div id="loading"></div>
 <script>
 'use strict';
 const $ = s => document.querySelector(s);
@@ -43,10 +54,12 @@ $('#address').onkeydown = e => { if (e.key === 'Enter') { send('go:' + e.target.
 $('#address').onfocus = e => e.target.select();
 
 // stan przysyła aplikacja; tytuły stron wstawiane tylko jako tekst
+let count = 0;
 function show(s) {
+  document.body.classList.toggle('loading', !!s.loading);
   $('#tabs').replaceChildren(...s.tabs.map((title, i) => {
     const tab = document.createElement('div'), name = document.createElement('span'), close = document.createElement('button');
-    tab.className = 'tab' + (i === s.active ? ' on' : ''); tab.title = title;
+    tab.className = 'tab' + (i === s.active ? ' on' : '') + (count && i >= count ? ' born' : ''); tab.title = title;
     name.textContent = title;
     close.innerHTML = X; close.title = 'Zamknij kartę';
     close.onclick = e => { e.stopPropagation(); send('close:' + i); };
@@ -55,6 +68,7 @@ function show(s) {
     tab.append(name, close);
     return tab;
   }));
+  count = s.tabs.length;
   if (document.activeElement !== $('#address')) $('#address').value = s.url;
   $('#back').disabled = !s.back;
   $('#forward').disabled = !s.forward;
