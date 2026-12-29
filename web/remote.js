@@ -11,8 +11,8 @@ function parse(prompt) {
   return m ? { chat: m[1], mode: m[2], effort: m[3], text: prompt.slice(m[0].length) } : { chat: 'stare', mode: 'chat', effort: 'normalny', text: prompt };
 }
 
-async function talk(job, messages, onText) {
-  const res = await fetch('api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mode: job.mode, effort: job.effort, coding: job.effort, messages }) });
+async function talk(job, messages, onText, signal) {
+  const res = await fetch('api/chat', { method: 'POST', signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mode: job.mode, effort: job.effort, coding: job.effort, messages }) });
   if (!res.ok) throw new Error('Serwer odpowiedział ' + res.status);
   const reader = res.body.getReader(), decoder = new TextDecoder();
   let text = '', rest = '';
@@ -70,11 +70,14 @@ async function generate(db, kind, prompt, report, extra) {
   return `[[PLIK:${kind}:${name}]]`;
 }
 
-async function answer(db, job, history, onText, report) {
+async function answer(db, job, history, onText, report, signal) {
   const last = job.mode === 'chat' ? lastMade(window.Chats.find(job.chat)?.messages) : null;
   const create = async (kind, text, plan) => {
+    // animacja rusza od razu, także gdy model dopiero czyta polecenie
+    report('[[POSTEP]]' + JSON.stringify({ kind, stage: 'Czytam, co mam zrobić…', p: 0 }));
     plan ||= await brief(text, kind, last);
     job.made = plan.opis;
+    signal.throwIfAborted();  // Stop wciśnięty, zanim generator ruszył
     return generate(db, plan.kind, plan.prompt ? plan.opis : text, report, extras(plan, last));
   };
   const direct = job.mode === 'chat' && intent(job.text);
@@ -83,7 +86,8 @@ async function answer(db, job, history, onText, report) {
     const plan = await brief(job.text, null, last);
     if (plan.akcja === 'zmiana') return create(plan.kind, job.text, plan);
   }
-  const text = await talk(job, [...history, { role: 'user', content: job.text }], onText);
+  signal.throwIfAborted();
+  const text = await talk(job, [...history, { role: 'user', content: job.text }], onText, signal);
   const order = job.mode === 'chat' && text.match(/\[\[GENERUJ:\s*(obraz|muzyka|3d)\]\]\s*([^\n]*)/i);
   if (!order) return text;
   return create(order[1].toLowerCase(), order[2].trim() || job.text);
@@ -113,7 +117,15 @@ async function tick() {
     label('Robię zlecenie…');
     // podczas długiej odpowiedzi telefon nadal widzi, że laptop żyje
     const alive = setInterval(() => db.rpc('mobile_ping').then(() => {}), 10000);
-    let result, view, sent = 0, writing = Promise.resolve();
+    let result, view, sent = 0, writing = Promise.resolve(), partial = '';
+    // Stop: z przycisku na komputerze albo z telefonu (zlecenie przestaje być „working”)
+    const ctl = new AbortController();
+    const stop = () => { if (!ctl.signal.aborted) { ctl.abort(); cancel(); } };
+    window.zdalne = { stop };
+    const watch = setInterval(async () => {
+      const { data } = await db.from('mobile_jobs').select('status').eq('id', job.id);
+      if (data && data[0]?.status !== 'working') stop();
+    }, 2000);
     try {
       const task = parse(job.prompt);
       await window.Chats.sync();  // najpierw to, co doszło gdzie indziej
@@ -131,19 +143,29 @@ async function tick() {
         sent = Date.now();
         writing = writing.then(() => db.from('mobile_jobs').update({ answer: text.slice(0, 20000) }).eq('id', job.id).eq('status', 'working')).then(() => {}, () => {});
       };
-      const live = text => { view.set(text); send(text); };
-      const report = text => { view.set('Generuję…'); send(text); };
-      result = { status: 'done', answer: (await answer(db, task, memory, live, report)).slice(0, 20000) };
+      const live = text => { partial = text; view.set(text); send(text); };
+      const report = text => {
+        let making;
+        try { making = JSON.parse(text.slice('[[POSTEP]]'.length)).kind; } catch { /* sam napis */ }
+        view.set('Generuję…', making);
+        send(text);
+      };
+      result = { status: 'done', answer: (await answer(db, task, memory, live, report, ctl.signal)).slice(0, 20000) };
       view.done(result.answer, task.made);
       await window.Chats.sync();  // czat w chmurze, zanim telefon zobaczy „gotowe”
     } catch (e) {
-      result = { status: 'error', answer: String(e.message).slice(0, 2000) };
-      view?.done('Błąd: ' + result.answer);
+      result = ctl.signal.aborted
+        ? { status: 'done', answer: (partial ? partial + '\n\n' : '') + '(zatrzymano)' }
+        : { status: 'error', answer: String(e.message).slice(0, 2000) };
+      view?.done(ctl.signal.aborted ? result.answer : 'Błąd: ' + result.answer);
     } finally {
       clearInterval(alive);
+      clearInterval(watch);
+      window.zdalne = null;
     }
     await writing;
-    const saved = await db.from('mobile_jobs').update(result).eq('id', job.id);
+    // zatrzymane z telefonu ma już swój wpis; wynik z komputera go nie nadpisuje, chyba że to Stop stąd
+    const saved = await db.from('mobile_jobs').update(result).eq('id', job.id).eq('status', 'working');
     if (saved.error) { recovered = false; throw saved.error; }
     label('W gotowości');
   } catch {

@@ -84,13 +84,17 @@ window.Chats = {
     save(); show();
     return {
       memory: chat.messages.slice(0, at).slice(-12).map(({ role, content }) => ({ role, content })),
-      set(text) {
-        reply.content = text || 'Piszę…';
-        if (current === chat && Date.now() - drawnAt > 500) { drawnAt = Date.now(); show(); }
+      // making: co teraz powstaje (obraz, muzyka, 3d), żeby pokazać animację; bez zmian nie przerysowujemy
+      set(text, making) {
+        const next = text || 'Piszę…', starts = making !== reply.making;
+        if (!starts && next === reply.content) return;
+        Object.assign(reply, { content: next, making });
+        if (current === chat && (starts || Date.now() - drawnAt > 500)) { drawnAt = Date.now(); show(); }
       },
       done(text, made) {
         const file = text.match(/^\[\[PLIK:(obraz|muzyka|3d):([\w-]+\.\w+)\]\]$/);
         delete reply.live;
+        delete reply.making;
         Object.assign(reply, file ? { content: 'Gotowe:', media: 'media/' + file[2], kind: file[1], ask: made || task.text } : { content: text });
         save(); show();
       }

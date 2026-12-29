@@ -1,5 +1,5 @@
 'use strict';
-// Kolejne minigry (razem z games.js jest ich 50). Rysowanie i efekty pochodzą z GryKit.
+// Kolejne minigry (razem z games.js jest ich 51). Rysowanie i efekty pochodzą z GryKit.
 (() => {
 const { W, H, TAU, g, rnd, clamp, hit, oval, rect, tri, line, label, shadow, bird, egg, corn, fox, sky, burst, pop, boom, hearts } = window.GryKit;
 const tick = () => window.GryKit.tick();
@@ -57,7 +57,78 @@ const SOKO = [
 ];
 const WORDS = [['KURNIK', 'dom kury'], ['JAJKO', 'z niego kurczak'], ['PISKLAK', 'młody ptak'], ['ZIARNO', 'kurzy obiad'], ['GRZEDA', 'tu kury spią'], ['KOGUT', 'pieje rano'], ['SKORUPKA', 'pęka'], ['PODWORKO', 'tu się grzebie'], ['KOMPUTER', 'liczy za ciebie'], ['RAKIETA', 'leci w kosmos'], ['ZAMEK', 'ma wieże'], ['MARCHEWKA', 'pomarańczowa']];
 
+// --- Chicken Escape: droga do drzwi, która oszukuje. Pułapka rusza, gdy kurczak minie punkt „at” ---
+const FLOOR = 250;
+// floor: [x, szerokość, at?] – odcinek z „at” zapada się; spikes i rocks wyskakują; run: drzwi uciekają
+const ESCAPE = [
+  { say: 'Prosta droga. Naprawdę.', floor: [[0, 200], [200, 80, 185], [280, 200]], door: 430 },
+  { say: 'Tu nic nie ma.', floor: [[0, 480]], spikes: [{ x: 230, w: 36, at: 188 }, { x: 350, w: 30, at: 312 }], door: 430 },
+  { say: 'Drzwi czekają.', floor: [[0, 200], [260, 220]], door: 430, run: { at: 380, to: 50 } },
+  { say: 'Nie spiesz się.', floor: [[0, 480]], rocks: [{ x: 160, at: 80 }, { x: 290, at: 210 }, { x: 370, at: 325 }], door: 440 },
+  { say: 'Coś tu jest nie tak…', floor: [[0, 140], [200, 80], [340, 140]], door: 430, reverse: true },
+  { say: 'Ostatnie. Powodzenia.', floor: [[0, 150], [150, 70, 135], [220, 260]], spikes: [{ x: 320, w: 30, at: 282 }], door: 430, run: { at: 396, to: 30 } }
+];
+function escapeLevel(s) {
+  const L = ESCAPE[s.level - 1];
+  Object.assign(s, { x: 30, y: FLOOR - 32, vx: 0, vy: 0, on: true, dir: 1, buffer: 0, dead: 0, door: L.door, ran: false,
+    floor: L.floor.map(([x, w, at]) => ({ x, w, at, y: FLOOR, fall: 0 })),
+    spikes: (L.spikes || []).map(p => ({ ...p, up: 0, go: false })),
+    rocks: (L.rocks || []).map(p => ({ ...p, y: -30, v: 0, go: false, done: false })) });
+}
+function escapeStep(s, k) {
+  const L = ESCAPE[s.level - 1];
+  if (s.dead) { if (!--s.dead) escapeLevel(s); return; }
+  const move = ((k.ArrowRight ? 1 : 0) - (k.ArrowLeft ? 1 : 0)) * (L.reverse ? -1 : 1);
+  s.vx = move * 3;
+  if (move) s.dir = move;
+  s.x = clamp(s.x + s.vx, 0, W - 28);
+  if (s.buffer > 0) { s.buffer--; if (s.on) { s.vy = -8.2; s.buffer = 0; } }
+  const feet = s.y + 32;
+  s.vy = Math.min(s.vy + .45, 10); s.y += s.vy; s.on = false;
+  for (const p of s.floor) if (!p.fall && s.vy >= 0 && feet <= p.y + 1 && s.y + 32 >= p.y && s.x + 22 > p.x && s.x + 6 < p.x + p.w) { s.y = p.y - 32; s.vy = 0; s.on = true; }
+  const mid = s.x + 14;
+  for (const p of s.floor) {
+    if (p.at !== undefined && !p.fall && mid > p.at) { p.fall = 1; boom(4); }
+    if (p.fall) { p.fall += .5; p.y += p.fall; }
+  }
+  for (const p of s.spikes) {
+    if (!p.go && mid > p.at) p.go = true;
+    if (p.go) p.up = Math.min(1, p.up + .15);
+  }
+  for (const r of s.rocks) {
+    if (!r.go && mid > r.at) r.go = true;
+    if (r.go && !r.done) { r.v += .5; r.y += r.v; if (r.y >= FLOOR - 22) { r.y = FLOOR - 22; r.done = true; boom(6); burst(r.x + 15, FLOOR, '#d9c29a', 10); } }
+  }
+  if (L.run && !s.ran && mid > L.run.at) { s.ran = true; s.door = L.run.to; pop('pa pa!', L.door + 10, FLOOR - 60); }
+  const hurt = s.y > H
+    || s.spikes.some(p => p.up > .5 && s.x + 22 > p.x && s.x + 6 < p.x + p.w && s.y + 30 > FLOOR - 12)
+    || s.rocks.some(r => r.go && !r.done && s.x + 22 > r.x && s.x + 6 < r.x + 30 && r.y + 22 > s.y + 4 && r.y < s.y + 28);
+  if (hurt) { s.deaths++; s.dead = 35; boom(10); burst(mid, Math.min(s.y + 16, H - 10), '#fff6e2', 22); return; }
+  if (s.on && Math.abs(mid - (s.door + 15)) < 12) {
+    s.score++; burst(s.door + 15, FLOOR - 30, '#f7c531', 24);
+    if (s.level === ESCAPE.length) return win(s);
+    s.level++; escapeLevel(s);
+  }
+}
+function escapeDraw(s) {
+  const L = ESCAPE[s.level - 1];
+  sky(0, false, '#b9a7e6', '#fde8d0');
+  for (const p of s.floor) { rect(p.x, p.y, p.w, H - p.y + 40, '#8c5524'); rect(p.x, p.y, p.w, 9, '#6fae4a', 3); }
+  rect(s.door, FLOOR - 48, 30, 48, '#5b3413', 6); rect(s.door + 4, FLOOR - 44, 22, 44, '#a8692f', 4); oval(s.door + 21, FLOOR - 22, 2.5, 2.5, '#f7c531');
+  label('WYJŚCIE', s.door + 15, FLOOR - 58, 10);
+  for (const p of s.spikes) if (p.up) for (let x = p.x; x < p.x + p.w - 4; x += 10) tri('#d8d8df', x, FLOOR, x + 5, FLOOR - 16 * p.up, x + 10, FLOOR);
+  for (const r of s.rocks) if (r.go) { oval(r.x + 15, r.y + 11, 15, 12, '#7d7a86'); oval(r.x + 10, r.y + 7, 5, 3, '#a6a3ae'); }
+  if (!s.dead) bird(s.x - 2, s.y, 32, { dir: s.dir, run: s.on && s.vx !== 0, flap: !s.on });
+  label(`Poziom ${s.level}/${ESCAPE.length} · ${L.say}`, W / 2, 48, 16);
+  label('Wpadki: ' + s.deaths, 436, 20, 13);
+}
+
 const NEW = [
+  { name: 'Chicken Escape', help: 'Strzałki, spacja = skok. Dojdź do drzwi i nie ufaj niczemu.',
+    init: s => { Object.assign(s, { level: 1, deaths: 0 }); escapeLevel(s); },
+    key: (s, k) => { if (k === ' ' || k === 'ArrowUp') s.buffer = 8; },
+    click: s => { s.buffer = 8; },
+    step: escapeStep, draw: escapeDraw },
   { name: 'Lisy z nory', help: 'Klikaj lisy wychylające się z nor. Kur nie ruszaj. 30 sekund.',
     init: s => Object.assign(s, { left: 1800, holes: Array(9).fill(null), t: 0 }),
     step: s => {

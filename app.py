@@ -142,7 +142,11 @@ def polish_prompt(prompt, asked):
     prompt = positive(prompt)
     # „chicken on a table” rysuje obiad, nawet z „live”; kura (hen) wychodzi jako ptak
     if not re.search(r"pieczon|upiecz|sma[zż]|ros[oó][lł]|obiad|jedzen|potraw|nugget", asked, re.I):
-        prompt = re.sub(r"\b(live )?chicken\b", "hen bird with feathers", prompt, flags=re.I)
+        if re.search(r"\b(armou?r|warrior|knight|holding|wearing|wielding|dressed)\b", prompt, re.I):
+            # kurczak jako postać: „ptak z piórami” gubił zbroję i wychodził paw
+            prompt = re.sub(r"\b(?:an? )?(?:live )?chicken\b", "an anthropomorphic rooster character", prompt, flags=re.I)
+        else:
+            prompt = re.sub(r"\b(live )?chicken\b", "hen bird with feathers", prompt, flags=re.I)
     if re.search(r"detal|szczeg[oó][lł]|dok[lł]adn|postaraj|przy[lł][oó][zż]", asked, re.I):
         prompt += ", highly detailed, sharp focus"
     return prompt
@@ -204,11 +208,16 @@ def brief(text, kind=None, last=None):
 FOLDER_FILE = os.path.join(os.path.dirname(WEB), "folder.txt")
 AGENT = ("Jesteś Chicken AI Code, agentem programistycznym. Pracujesz w folderze użytkownika na Windows. "
          "Odpowiadasz zawsze jednym krokiem w JSON: say (krótko po polsku, co robisz), action i pola tej akcji. "
-         "list: pliki w folderze. read: path. write: path i content (zawsze cały plik). run: command (PowerShell). "
-         "done: koniec, w say napisz wynik. ask: gdy nie wiadomo, co i w którym pliku zrobić (np. samo „popraw to”), w say pytanie, w options 2-4 odpowiedzi. "
-         "Przy zadaniu na kilka kroków daj w pierwszym kroku plan (krótkie punkty), a potem w at numer punktu, który robisz (od 0). Najpierw obejrzyj pliki, które chcesz zmienić. Nie udawaj, że coś zrobiłeś.")
+         "write: tylko path (bez content; o treść pliku poproszę osobno); foldery w path tworzą się same, np. „platformowka/level1.html”. "
+         "image: path (plik .png) i content (krótki opis po angielsku); generator narysuje mały obrazek pixel art, który potem wstawisz w HTML przez <img> lub drawImage. "
+         "read: path. run: command (PowerShell). done: koniec, w say napisz wynik. "
+         "ask: gdy polecenie jest niejasne, na początku zadaj jedno pytanie w say, w options 2-4 odpowiedzi. "
+         "Listę plików dostajesz poniżej, nie musisz jej sprawdzać. Gdy prośba jest jasna, od razu twórz pliki, po jednym na krok, "
+         "aż będzie wszystko, o co proszono. Gra w HTML to działający, kompletny plik z JavaScriptem, a nie szkielet. "
+         "Przy zadaniu na kilka kroków daj w pierwszym kroku plan (krótkie punkty), a potem w at numer punktu, który robisz (od 0). "
+         "Nie udawaj, że coś zrobiłeś.")
 STEP = {"type": "object", "required": ["say", "action"], "properties": {
-    "say": {"type": "string"}, "action": {"enum": ["list", "read", "write", "run", "ask", "done"]},
+    "say": {"type": "string"}, "action": {"enum": ["write", "image", "read", "run", "ask", "done"]},
     "plan": {"type": "array", "items": {"type": "string"}}, "at": {"type": "integer"}, "options": {"type": "array", "items": {"type": "string"}},
     "path": {"type": "string"}, "content": {"type": "string"}, "command": {"type": "string"}}}
 
@@ -268,10 +277,17 @@ def tool(step):
     if action == "write":
         full = inside(root, step.get("path"))
         os.makedirs(os.path.dirname(full), exist_ok=True)
+        content = str(step.get("content", ""))
+        if full.lower().endswith(".png") and content.startswith("data:image/png;base64,"):
+            with open(full, "wb") as f:
+                f.write(base64.b64decode(content.split(",", 1)[1]))
+            return "Zapisane."
         with open(full, "w", encoding="utf-8", newline="\n") as f:
             f.write(str(step.get("content", "")))
         return "Zapisane."
     if action == "run":
+        if not str(step.get("command", "")).strip():
+            raise ValueError("Brak polecenia w polu command. Jeśli nie ma czego uruchamiać, zrób następny krok.")
         r = subprocess.run(["powershell", "-NoProfile", "-Command",
                             "[Console]::OutputEncoding=[Text.Encoding]::UTF8; " + str(step.get("command", ""))],
                            cwd=root, capture_output=True, encoding="utf-8", errors="replace", timeout=60,
@@ -279,17 +295,37 @@ def tool(step):
         return f"kod {r.returncode}\n{(r.stdout + r.stderr)[-4000:]}"
     raise ValueError("Nieznana akcja")
 
+def write_file(messages, model, path):
+    """Cały plik jako zwykły tekst: wciśnięty w pole JSON wychodził mały model ze szkieletem albo pustką."""
+    ask = (f"Napisz teraz całą treść pliku „{path}” do mojego zadania. Plik ma działać od razu po otwarciu, "
+           "bez skrótów, bez „tu dodaj resztę” i bez zewnętrznych bibliotek. Odpowiedz tylko treścią pliku w jednym bloku ```.")
+    payload = {"model": model, "stream": False, "options": {"num_ctx": 8192, "temperature": 0.2, "num_predict": 6000},
+               "messages": [{"role": "system", "content": "Jesteś programistą. Piszesz kompletne, działające pliki."}]
+                           + [m for m in messages if m["role"] == "user"][-6:] + [{"role": "user", "content": ask}]}
+    req = urllib.request.Request(OLLAMA + "/api/chat", json.dumps(payload).encode(), {"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=1800) as r:
+        d = json.load(r)
+    text = d["message"]["content"]
+    block = re.search(r"```[\w+-]*\n(.*?)(?:\n```|\Z)", text, re.S)
+    return (block.group(1) if block else text).strip() + "\n", d.get("eval_count", 0)
+
 def agent_step(messages, model, facts=None):
     if len(messages) > 20:
         messages = messages[:1] + messages[-19:]  # zadanie zostaje, starsze kroki wypadają
     # listę zadań wymuszamy w pierwszym kroku, bo sam model ją pomija
     schema = dict(STEP, required=STEP["required"] + ["plan"]) if len(messages) == 1 else STEP
+    # listę plików podajemy od razu: model z akcją „list” potrafił przeglądać folder w kółko
+    files = "\nPliki w folderze teraz:\n" + tool({"action": "list"})[:2000] if folder() else ""
     payload = {"model": model, "stream": False, "format": schema, "options": {"num_ctx": 8192, "temperature": 0.2},
-               "messages": [{"role": "system", "content": AGENT + memory(facts)}] + messages}
+               "messages": [{"role": "system", "content": AGENT + memory(facts) + files}] + messages}
     req = urllib.request.Request(OLLAMA + "/api/chat", json.dumps(payload).encode(), {"Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=1800) as r:
         d = json.load(r)
-    return {"step": json.loads(d["message"]["content"]), "tokens": d.get("prompt_eval_count", 0) + d.get("eval_count", 0)}
+    step, tokens = json.loads(d["message"]["content"]), d.get("prompt_eval_count", 0) + d.get("eval_count", 0)
+    if step.get("action") == "write" and step.get("path"):
+        step["content"], more = write_file(messages, model, step["path"])
+        tokens += more
+    return {"step": step, "tokens": tokens}
 
 # --- model czatu obsługuje boczną przeglądarkę: jeden krok na raz, patrzy na zrzut strony
 # kolejność ma znaczenie: najpierw decyzja i numer, potem opis

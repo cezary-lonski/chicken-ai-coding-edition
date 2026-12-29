@@ -182,7 +182,9 @@ function message(m) {
   if (m.role === 'user') body.textContent = m.content;
   else {
     const content = el('div');
-    render(content, m.content);
+    // zlecenie z telefonu, zanim przyjdą pierwsze słowa: to samo myślenie co przy pisaniu tutaj
+    if (m.live && !m.making && m.content === 'Piszę…') content.append(thinking(doing('')));
+    else if (!(m.live && m.making)) render(content, m.content);
     const steps = el('div');
     showSteps(steps, m.steps);
     content.prepend(...(m.todo ? [Jak.todo(m.todo.plan, m.todo.at)] : []), ...steps.children);
@@ -196,6 +198,12 @@ function message(m) {
       if (is3d) { const a = icon('download', el('a', '', 'Pobierz model 3D (.glb)')); a.href = m.media; a.download = 'kurczak.glb'; content.append(a); }
     }
     showModels(content, m.models);
+    if (m.live && m.making) {  // zlecenie z telefonu: ta sama animacja co przy generowaniu tutaj
+      const wait = el('div', 'wait');
+      wait.append(icon('play', button('Zagraj w minigrę', () => Gry.open())));
+      Live.start(wait, m.making);
+      content.append(wait);
+    }
     const foot = el('div', 'foot'), copy = icon('copy', button('Kopiuj', () => navigator.clipboard.writeText(m.content)));
     const again = icon('retry', button('Jeszcze raz', () => retry(m)));
     again.className = 'again';
@@ -608,6 +616,31 @@ function showSteps(box, steps) {
   }
 }
 
+// obrazek z generatora jako mały sprite: bez białego tła, 64×64 piksele
+async function sprite(what) {
+  const img = new Image();
+  img.src = await Studio.generate('obraz', what + ', pixel art game sprite, 16-bit, single object, centered, plain white background');
+  await img.decode();
+  const c = document.createElement('canvas'), g = c.getContext('2d');
+  c.width = c.height = 64;
+  g.drawImage(img, 0, 0, 64, 64);
+  const d = g.getImageData(0, 0, 64, 64), px = d.data, seen = new Set();
+  const edge = [];
+  for (let i = 0; i < 64; i++) edge.push(i, 63 * 64 + i, i * 64, i * 64 + 63);
+  // tło to jasne piksele połączone z brzegiem (biel wewnątrz kurczaka zostaje)
+  while (edge.length) {
+    const p = edge.pop(), at = p * 4;
+    if (seen.has(p) || Math.min(px[at], px[at + 1], px[at + 2]) < 225) continue;
+    seen.add(p); px[at + 3] = 0;
+    if (p % 64) edge.push(p - 1);
+    if (p % 64 < 63) edge.push(p + 1);
+    if (p >= 64) edge.push(p - 64);
+    if (p < 4032) edge.push(p + 64);
+  }
+  g.putImageData(d, 0, 0);
+  return c.toDataURL('image/png');
+}
+
 async function agent(text, clear) {
   if (!current) { current = { title: text.slice(0, 40), mode, messages: [], tokens: 0 }; chats.unshift(current); }
   const chat = current;
@@ -621,7 +654,7 @@ async function agent(text, clear) {
   const history = chat.messages.map(({ role, content }) => ({ role, content }));
   const paint = () => { box.replaceChildren(); if (plan.length) box.append(Jak.todo(plan, at)); showSteps(box, reply.steps); if (note) box.append(el('div', 'text', note)); box.append(thinking(doing(text))); $('#log').scrollTop = $('#log').scrollHeight; };
   let tokens = 0, repeats = 0, answering = false, plan = [], at = 0;
-  const written = new Map();
+  const written = new Map(), tried = new Map();
   try {
     for (let i = 0; ; i++) {
       const more = heard(chat, reply);
@@ -629,7 +662,7 @@ async function agent(text, clear) {
         box = more.box; text = more.text; note = ''; answering = true; i = 0;
         history.push({ role: 'user', content: 'Nowa wiadomość ode mnie, ważniejsza niż wcześniejsze. Odpowiedz na nią w say i od razu się zastosuj:\n' + text });
       }
-      if (i === 15) { reply.content = 'Zrobiłem 15 kroków i się zatrzymuję. Napisz „dalej”, jeśli mam kontynuować.'; break; }
+      if (i === 30) { reply.content = 'Zrobiłem 30 kroków i się zatrzymuję. Napisz „dalej”, jeśli mam kontynuować.'; break; }
       paint();
       const r = await post('api/agent/step', { messages: history, coding: $('#coding').value, memory: window.Jak?.facts() }, busy.signal);
       if (r.error) throw new Error(r.error);
@@ -639,7 +672,8 @@ async function agent(text, clear) {
       // w trakcie myślenia przyszła wiadomość: tego kroku już nie wykonuje
       if (queue.length && !intent(queue[0])) continue;
       if (answering) { note = s.say || ''; answering = false; }
-      history.push({ role: 'assistant', content: JSON.stringify(s) });
+      // treści zapisanych plików nie trzymamy w historii: zapchałyby pamięć modelu
+      history.push({ role: 'assistant', content: JSON.stringify(s.action === 'write' ? { ...s, content: '(cała treść zapisana w pliku)' } : s) });
       if (!plan.length && Array.isArray(s.plan) && s.plan.length > 1) plan = s.plan.slice(0, 8).map(String);
       if (Number.isInteger(s.at)) at = Math.max(at, Math.min(s.at, plan.length - 1));
       if (s.action === 'ask') { plan = []; reply.content = `[[PYTANIE: ${[s.say, ...(s.options || [])].map(o => String(o).replace(/[\]|\n]/g, ' ')).join(' | ')}]]`; break; }
@@ -649,16 +683,29 @@ async function agent(text, clear) {
         history.push({ role: 'user', content: 'Wynik:\nTen plik ma już dokładnie tę treść. Nie zapisuj go ponownie: uruchom go (run) albo zakończ (done).' });
         continue;
       }
+      // ten sam odczyt, obrazek czy polecenie drugi raz: nie wykonujemy, a za trzecim kończymy
+      const same = s.action === 'write' ? '' : [s.action, s.path, s.command].join('|');
+      if (same && tried.has(same) && !(s.action === 'run' && tried.get(same) !== written.size)) {
+        if (++repeats === 3) { reply.content = 'Utknąłem: powtarzam ten sam krok. Napisz dokładniej, co mam zrobić dalej.'; break; }
+        history.push({ role: 'user', content: 'Wynik:\nTo już zrobione. Zrób następny krok (write albo image) albo zakończ (done).' });
+        continue;
+      }
+      if (same) tried.set(same, written.size);
       let result, allowed = true;
       if (s.action === 'write') allowed = await ask(`Zapisać plik ${s.path}?\n\n${String(s.content).split('\n').slice(0, 15).join('\n')}\n…`, 'Zapisz');
       if (s.action === 'run') allowed = await ask(`Uruchomić polecenie w folderze?\n\n${s.command}`, 'Uruchom');
+      if (s.action === 'image') allowed = await ask(`Narysować obrazek i zapisać jako ${s.path}?\n\n${s.content}`, 'Narysuj');
       if (busy.signal.aborted) throw new DOMException('', 'AbortError');
       if (allowed) {
-        const t = await post('api/agent/tool', s, busy.signal);
+        let t;
+        if (s.action === 'image') {
+          try { t = await post('api/agent/tool', { action: 'write', path: s.path, content: await sprite(s.content) }, busy.signal); }
+          catch (e) { t = { error: e.message }; }
+        } else t = await post('api/agent/tool', s, busy.signal);
         result = t.error ? 'Błąd: ' + t.error : t.result;
         if (s.action === 'write' && !t.error) { written.set(s.path, s.content); result += ' Nie zapisuj tej samej treści ponownie: uruchom albo zakończ.'; }
       } else result = 'Użytkownik się nie zgodził. Nie ponawiaj tego kroku.';
-      const what = { list: 'Przegląda folder', read: 'Czyta ' + s.path, write: 'Zapisuje ' + s.path, run: 'Uruchamia: ' + s.command }[s.action] || s.action;
+      const what = { image: 'Rysuje ' + s.path, list: 'Przegląda folder', read: 'Czyta ' + s.path, write: 'Zapisuje ' + s.path, run: 'Uruchamia: ' + s.command }[s.action] || s.action;
       if (s.action !== 'list' && s.action !== 'read') window.chickenSync?.();
       reply.steps.push({ label: what + (allowed ? '' : ' (odrzucone)'), detail: result.slice(0, 3000) });
       history.push({ role: 'user', content: 'Wynik:\n' + result });
@@ -679,8 +726,11 @@ async function agent(text, clear) {
 function cancel() { post('api/stop', {}).catch(() => {}); }
 
 // przycisk: ■ zatrzymuje, a gdy w polu jest tekst, ↑ dodaje go do kolejki
+// zlecenie z telefonu robione w otwartym właśnie czacie (window.zdalne ustawia remote.js)
+const fromPhone = () => window.zdalne && current?.messages.some(m => m.live);
+
 function paintSend() {
-  const stop = occupied() && !$('#input').value.trim();
+  const stop = (occupied() || fromPhone()) && !$('#input').value.trim();
   $('#send').textContent = stop ? '■' : '↑';
   $('#send').title = stop ? 'Zatrzymaj' : occupied() ? 'Dodaj do kolejki' : 'Wyślij';
 }
@@ -741,6 +791,7 @@ async function work(job) {
 
 function submit() {
   const text = $('#input').value.trim();
+  if (!text && !occupied() && fromPhone()) return window.zdalne.stop();
   if (!occupied()) return work(send);
   if (!text) return busy?.abort();
   queue.push(text);
