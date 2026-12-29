@@ -653,14 +653,38 @@ async function agent(text, clear) {
   paintSend();
   const history = chat.messages.map(({ role, content }) => ({ role, content }));
   const paint = () => { box.replaceChildren(); if (plan.length) box.append(Jak.todo(plan, at)); showSteps(box, reply.steps); if (note) box.append(el('div', 'text', note)); box.append(thinking(doing(text))); $('#log').scrollTop = $('#log').scrollHeight; };
-  let tokens = 0, repeats = 0, answering = false, plan = [], at = 0;
+  let tokens = 0, repeats = 0, plan = [], at = 0;
   const written = new Map(), tried = new Map();
+  // użytkownik rozmawia z modelem tekstowym; koder dostaje od niego zlecenia i pracuje w tle
+  const talk = async (messages, kind = true) => {
+    const r = await post('api/agent/step', { boss: kind, messages, memory: window.Jak?.facts() }, busy.signal);
+    if (r.error) throw new Error(r.error);
+    tokens += r.tokens;
+    window.Konto?.addTokens(r.tokens);
+    return r.step;
+  };
+  const question = s => `[[PYTANIE: ${[s.say, ...(s.options || [])].map(o => String(o).replace(/[\]|\n]/g, ' ')).join(' | ')}]]`;
+  const order = (s, words) => {
+    const task = `${s.task || words}\n\nProśba użytkownika własnymi słowami: ${words}`;
+    reply.steps.push({ label: 'Zleca koderowi', detail: task.slice(0, 3000) });
+    return 'Zlecenie:\n' + task;
+  };
   try {
-    for (let i = 0; ; i++) {
+    paint();
+    const first = await talk(history);
+    const job = first.action === 'code';
+    if (first.action === 'ask') reply.content = question(first);
+    else if (!job) reply.content = first.say;
+    else { note = first.say || ''; history.splice(0, history.length, { role: 'user', content: order(first, text) }); }
+    for (let i = 0; job; i++) {
       const more = heard(chat, reply);
       if (more) {
-        box = more.box; text = more.text; note = ''; answering = true; i = 0;
-        history.push({ role: 'user', content: 'Nowa wiadomość ode mnie, ważniejsza niż wcześniejsze. Odpowiedz na nią w say i od razu się zastosuj:\n' + text });
+        box = more.box; text = more.text; i = 0;
+        // nową wiadomość też czyta model tekstowy, koder dostaje tylko zmianę w zleceniu
+        const s = await talk(chat.messages.map(({ role, content }) => ({ role, content })));
+        note = s.say || '';
+        if (s.action === 'ask') { reply.content = question(s); break; }
+        if (s.action === 'code') history.push({ role: 'user', content: 'Zmiana, ważniejsza niż wcześniejsze. ' + order(s, text) });
       }
       if (i === 30) { reply.content = 'Zrobiłem 30 kroków i się zatrzymuję. Napisz „dalej”, jeśli mam kontynuować.'; break; }
       paint();
@@ -671,13 +695,17 @@ async function agent(text, clear) {
       window.Konto?.addTokens(r.tokens);
       // w trakcie myślenia przyszła wiadomość: tego kroku już nie wykonuje
       if (queue.length && !intent(queue[0])) continue;
-      if (answering) { note = s.say || ''; answering = false; }
       // treści zapisanych plików nie trzymamy w historii: zapchałyby pamięć modelu
       history.push({ role: 'assistant', content: JSON.stringify(s.action === 'write' ? { ...s, content: '(cała treść zapisana w pliku)' } : s) });
       if (!plan.length && Array.isArray(s.plan) && s.plan.length > 1) plan = s.plan.slice(0, 8).map(String);
       if (Number.isInteger(s.at)) at = Math.max(at, Math.min(s.at, plan.length - 1));
-      if (s.action === 'ask') { plan = []; reply.content = `[[PYTANIE: ${[s.say, ...(s.options || [])].map(o => String(o).replace(/[\]|\n]/g, ' ')).join(' | ')}]]`; break; }
-      if (s.action === 'done') { at = plan.length; reply.content = s.say; break; }
+      if (s.action === 'done') {
+        at = plan.length;
+        const did = reply.steps.map(x => x.label).join('\n');
+        const told = await talk([{ role: 'user', content: `Prosiłem: ${text}\nWykonane kroki:\n${did}\nRaport kodera: ${s.say}` }], 'report').catch(() => s);
+        reply.content = told.say || s.say;
+        break;
+      }
       if (s.action === 'write' && written.get(s.path) === s.content) {
         if (++repeats === 2) { reply.content = s.say; break; }  // zapętlił się, kończymy
         history.push({ role: 'user', content: 'Wynik:\nTen plik ma już dokładnie tę treść. Nie zapisuj go ponownie: uruchom go (run) albo zakończ (done).' });

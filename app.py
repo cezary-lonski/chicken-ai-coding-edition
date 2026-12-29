@@ -211,14 +211,14 @@ AGENT = ("Jesteś Chicken AI Code, agentem programistycznym. Pracujesz w folderz
          "write: tylko path (bez content; o treść pliku poproszę osobno); foldery w path tworzą się same, np. „platformowka/level1.html”. "
          "image: path (plik .png) i content (krótki opis po angielsku); generator narysuje mały obrazek pixel art, który potem wstawisz w HTML przez <img> lub drawImage. "
          "read: path. run: command (PowerShell). done: koniec, w say napisz wynik. "
-         "ask: gdy polecenie jest niejasne, na początku zadaj jedno pytanie w say, w options 2-4 odpowiedzi. "
+         "Zlecenie dostajesz od kierownika, nie od użytkownika: o nic nie pytasz, w say piszesz krótko, co robisz. "
          "Listę plików dostajesz poniżej, nie musisz jej sprawdzać. Gdy prośba jest jasna, od razu twórz pliki, po jednym na krok, "
          "aż będzie wszystko, o co proszono. Gra w HTML to działający, kompletny plik z JavaScriptem, a nie szkielet. "
          "Przy zadaniu na kilka kroków daj w pierwszym kroku plan (krótkie punkty), a potem w at numer punktu, który robisz (od 0). "
          "Nie udawaj, że coś zrobiłeś.")
 STEP = {"type": "object", "required": ["say", "action"], "properties": {
-    "say": {"type": "string"}, "action": {"enum": ["write", "image", "read", "run", "ask", "done"]},
-    "plan": {"type": "array", "items": {"type": "string"}}, "at": {"type": "integer"}, "options": {"type": "array", "items": {"type": "string"}},
+    "say": {"type": "string"}, "action": {"enum": ["write", "image", "read", "run", "done"]},
+    "plan": {"type": "array", "items": {"type": "string"}}, "at": {"type": "integer"},
     "path": {"type": "string"}, "content": {"type": "string"}, "command": {"type": "string"}}}
 
 def folder():
@@ -294,6 +294,38 @@ def tool(step):
                            stdin=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW)
         return f"kod {r.returncode}\n{(r.stdout + r.stderr)[-4000:]}"
     raise ValueError("Nieznana akcja")
+
+# --- w trybie Code użytkownik rozmawia tylko z modelem tekstowym; on zleca pracę koderowi
+BOSS = ("Jesteś Chicken AI i rozmawiasz z użytkownikiem po polsku, krótko i rzeczowo. Kod i pliki robi Twój koder w tle; "
+        "użytkownik z nim nie rozmawia. Wybierz action. "
+        "code: trzeba napisać, zmienić lub uruchomić coś w plikach: w task daj koderowi pełne zlecenie ze wszystkimi wymaganiami "
+        "użytkownika i ustaleniami z rozmowy (co zbudować, jakie pliki, jak ma działać i wyglądać), w say jedno zdanie, co zlecasz. "
+        "ask: bez odpowiedzi użytkownika nie wiadomo, co zrobić (np. „zrób grę” bez tematu albo „popraw to” bez wskazania czego): "
+        "w say jedno pytanie, w options 2-4 odpowiedzi. Gdy prośba mówi, co ma powstać, nie pytaj. "
+        "reply: zwykłe pytanie, rozmowa lub podziękowanie: w say odpowiedź. "
+        "Przy code w say nie zadawaj pytań. Przykłady:\n"
+        "„zrób grę” → {\"action\":\"ask\",\"say\":\"O czym ma być gra?\",\"task\":\"\",\"options\":[\"Wyścigi\",\"Platformówka\",\"Zbieranie jajek\"]}\n"
+        "„zrób stronę o kotach” → {\"action\":\"code\",\"say\":\"Zlecam stronę o kotach.\",\"task\":\"Strona o kotach w pliku koty/index.html.\"}\n"
+        "„popraw to” (a wcześniej nic nie powstało) → {\"action\":\"ask\",\"say\":\"Który plik mam poprawić i co w nim nie działa?\",\"task\":\"\"}\n"
+        "W task opisz tylko to, o co prosi ten użytkownik, nie przepisuj przykładów.")
+BOSS_STEP = {"type": "object", "required": ["action", "say", "task"], "properties": {
+    "action": {"enum": ["code", "ask", "reply"]}, "say": {"type": "string"}, "task": {"type": "string"},
+    "options": {"type": "array", "items": {"type": "string"}}}}
+
+def boss(messages, report=False, facts=None):
+    model = pick("chat", "normalny")
+    if not model:
+        raise ValueError("Brakuje modelu do rozmowy")
+    system = BOSS if not report else (
+        "Jesteś Chicken AI. Twój koder skończył pracę. Napisz użytkownikowi po polsku w 1-3 zdaniach, co powstało i jak to otworzyć. "
+        "Opieraj się tylko na liście wykonanych kroków, nic nie dodawaj. Pole action ustaw na reply.")
+    payload = {"model": model, "stream": False, "format": BOSS_STEP,
+               "options": {"num_ctx": 8192, "temperature": 0.2, "num_predict": 900},
+               "messages": [{"role": "system", "content": system + memory(facts)}] + messages[-12:]}
+    req = urllib.request.Request(OLLAMA + "/api/chat", json.dumps(payload).encode(), {"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=900) as r:
+        d = json.load(r)
+    return {"step": json.loads(d["message"]["content"]), "tokens": d.get("prompt_eval_count", 0) + d.get("eval_count", 0)}
 
 def write_file(messages, model, path):
     """Cały plik jako zwykły tekst: wciśnięty w pole JSON wychodził mały model ze szkieletem albo pustką."""
@@ -592,6 +624,8 @@ class Handler(SimpleHTTPRequestHandler):
                     return self.json({"result": tool(body)})
                 if not folder():
                     raise ValueError("Najpierw wybierz folder")
+                if body.get("boss"):
+                    return self.json(boss(body["messages"], body["boss"] == "report", body.get("memory")))
                 model = pick("code", None, body.get("coding"))
                 if not model:
                     raise ValueError("Brakuje modelu do kodu")

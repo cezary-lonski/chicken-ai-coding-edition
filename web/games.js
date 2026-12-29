@@ -1,6 +1,6 @@
 'use strict';
 // Minigry na płótnie 480x320 (rysowane w 2x, żeby były ostre). Cała grafika jest rysowana kodem.
-// Gra: {name, help, init(s), step(s,k), draw(s), key(s,k), click(s,x,y)}
+// Gra: {name, help, init(s), step(s,k), draw(s), key(s,k), click(s,x,y), drag(s,x,y), drop(s,x,y)}
 (() => {
 const W = 480, H = 320, TAU = Math.PI * 2;
 const cv = document.querySelector('#canvas'), g = cv.getContext('2d');
@@ -610,7 +610,10 @@ cv.onpointerdown = e => {
   e.preventDefault();
   cv.focus();
   if (state.over) return state.end > 20 ? start() : undefined;
-  const r = cv.getBoundingClientRect();
-  game.click?.(state, (e.clientX - r.left) * W / r.width, (e.clientY - r.top) * H / r.height);
+  if (game.drop) cv.setPointerCapture(e.pointerId);
+  game.click?.(state, ...at(e));
 };
+const at = e => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) * W / r.width, (e.clientY - r.top) * H / r.height]; };
+cv.onpointermove = e => game?.drag?.(state, ...at(e));
+cv.onpointerup = cv.onpointercancel = e => { if (!state.over) game?.drop?.(state, ...at(e)); };
 })();

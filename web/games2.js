@@ -1,5 +1,5 @@
 'use strict';
-// Kolejne minigry (razem z games.js jest ich 51). Rysowanie i efekty pochodzą z GryKit.
+// Kolejne minigry (razem z games.js jest ich 52). Rysowanie i efekty pochodzą z GryKit.
 (() => {
 const { W, H, TAU, g, rnd, clamp, hit, oval, rect, tri, line, label, shadow, bird, egg, corn, fox, sky, burst, pop, boom, hearts } = window.GryKit;
 const tick = () => window.GryKit.tick();
@@ -123,7 +123,82 @@ function escapeDraw(s) {
   label('Wpadki: ' + s.deaths, 436, 20, 13);
 }
 
+// --- Chicken Coop: dwa takie same przeciągnięte na siebie dają o jeden wyższy ---
+const COOP = ['Jajko', 'Jajko pęka', 'Pisklak', 'Kurka', 'Kura', 'Kogut', 'Złota kura', 'Złoty kogut', 'Król kurnika'];
+const coopName = n => COOP[n - 1] || 'Legenda ' + (n - COOP.length);
+const cell = i => ({ x: 40 + (i % 6) * 68, y: 62 + (i / 6 | 0) * 68 });
+const cellAt = (x, y) => { const c = Math.floor((x - 40) / 68), r = Math.floor((y - 62) / 68); return c >= 0 && c < 6 && r >= 0 && r < 3 ? r * 6 + c : -1; };
+// kurnik zostaje zapamiętany między grami
+const coopSave = s => { try { localStorage.setItem('chicken-coop', JSON.stringify({ board: s.board, grain: s.grain, top: s.score })); } catch { /* bez zapisu też działa */ } };
+function coopBuy(s) {
+  const free = s.board.indexOf(0);
+  if (free < 0) return pop('Kurnik pełny', 130, 280);
+  if (s.grain < 1) return pop('Brak ziarna', 130, 280);
+  s.grain--; s.board[free] = 1; const p = cell(free); burst(p.x + 32, p.y + 32, '#f7ead0', 8); coopSave(s);
+}
+function coopPiece(n, x, y) {  // (x, y) = środek pola
+  if (n === 1) egg(x, y, 17);
+  else if (n === 2) { egg(x, y, 19); line(x - 13, y, x - 5, y - 6, '#8a5a22', 2); line(x - 5, y - 6, x + 2, y + 3, '#8a5a22', 2); line(x + 2, y + 3, x + 12, y - 4, '#8a5a22', 2); }
+  else if (n === 3) { oval(x, y + 6, 14, 12, '#ffd93d'); oval(x + 5, y - 7, 9, 9, '#ffd93d'); oval(x + 8, y - 9, 2, 2, '#33261a'); tri('#f29d0b', x + 13, y - 8, x + 20, y - 5, x + 13, y - 3); }
+  else {
+    if (n >= 7) oval(x, y, 29, 29, n >= 9 ? '#d8452e44' : '#f7c53166');
+    const size = n === 4 ? 32 : 42;
+    if (n === 6 || n === 8 || n >= 10) { tri('#2f6f5f', x - 8, y + 6, x - 28, y - 18, x - 4, y - 4); tri('#d8452e', x - 8, y + 8, x - 30, y - 4, x - 6, y + 2); }
+    bird(x - size / 2, y - size / 2 + 2, size);
+    if (n >= 9) { rect(x - 2, y - 27, 18, 6, '#f7c531'); for (let i = 0; i < 3; i++) tri('#f7c531', x - 2 + i * 6, y - 26, x + 1 + i * 6, y - 34, x + 4 + i * 6, y - 26); }
+  }
+  oval(x + 21, y + 20, 9, 9, '#33261a'); label(String(n), x + 21, y + 21, 11, '#fff8ec');
+}
+
 const NEW = [
+  { name: 'Chicken Coop', help: 'Kup jajko (spacja), przeciągnij jedno na drugie takie samo. Większe kury dają więcej ziarna. Sprzedajesz, przeciągając na „Sprzedaj”.',
+    init: s => {
+      let saved; try { saved = JSON.parse(localStorage.getItem('chicken-coop')); } catch { /* od nowa */ }
+      Object.assign(s, { board: saved?.board || Array(18).fill(0), grain: saved?.grain ?? 10, score: saved?.top || 1, held: -1, x: 0, y: 0, time: 0 });
+    },
+    key: (s, k) => { if (k === ' ') coopBuy(s); },
+    click: (s, x, y) => {
+      if (inside(x, y, 40, 272, 180, 38)) return coopBuy(s);
+      const i = cellAt(x, y);
+      if (i >= 0 && s.board[i]) Object.assign(s, { held: i, x, y });
+    },
+    drag: (s, x, y) => { if (s.held >= 0) Object.assign(s, { x, y }); },
+    drop: (s, x, y) => {
+      const from = s.held, to = cellAt(x, y);
+      if (from < 0) return;
+      s.held = -1;
+      const n = s.board[from];
+      if (inside(x, y, 350, 268, 90, 46)) { s.board[from] = 0; s.grain += n; pop('+' + n + ' ziarna', 395, 260); }
+      else if (to >= 0 && to !== from) {
+        if (s.board[to] === n) {
+          s.board[from] = 0; s.board[to] = n + 1;
+          const p = cell(to); burst(p.x + 32, p.y + 32, '#f7c531', 20); pop(coopName(n + 1) + '!', p.x + 32, p.y); boom(3);
+          if (n + 1 > s.score) s.score = n + 1;
+        } else [s.board[from], s.board[to]] = [s.board[to], n];
+      }
+      coopSave(s);
+    },
+    step: s => {
+      // co 3 sekundy: 1 ziarno i dodatkowe od każdego, co się już wykluło
+      if (++s.time % 180) return;
+      s.grain += 1 + s.board.reduce((sum, n) => sum + Math.max(0, n - 2), 0);
+      coopSave(s);
+    },
+    draw: s => {
+      bg('#c98d52');
+      for (let x = 0; x < W; x += 40) line(x, 0, x, H, '#b97c43', 2);
+      tri('#8a4a2a', 0, 52, W / 2, -20, W, 52);
+      s.board.forEach((n, i) => {
+        const p = cell(i);
+        rect(p.x + 3, p.y + 3, 62, 62, '#f3d9a4', 14);
+        if (n && i !== s.held) coopPiece(n, p.x + 34, p.y + 32);
+      });
+      button(40, 272, 180, 34, 'Kup jajko · 1 ziarno', s.grain ? '#fdc94a' : '#e4dac3', 14);
+      label('Ziarno: ' + s.grain, 285, 290, 16);
+      button(350, 272, 90, 34, 'Sprzedaj', '#f1a08f', 14);
+      label('Najwyżej: ' + coopName(s.score), W / 2, 45, 15, '#fff8ec');
+      if (s.held >= 0) coopPiece(s.board[s.held], s.x, s.y);
+    } },
   { name: 'Chicken Escape', help: 'Strzałki, spacja = skok. Dojdź do drzwi i nie ufaj niczemu.',
     init: s => { Object.assign(s, { level: 1, deaths: 0 }); escapeLevel(s); },
     key: (s, k) => { if (k === ' ' || k === 'ArrowUp') s.buffer = 8; },
