@@ -1,5 +1,5 @@
 """Chicken AI Coding Edition - lokalny serwer (tylko biblioteka standardowa) + okno aplikacji."""
-import base64, hashlib, json, os, re, shutil, subprocess, sys, threading, urllib.request, webbrowser
+import base64, hashlib, json, os, re, secrets, shutil, subprocess, sys, threading, urllib.parse, urllib.request, webbrowser
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -263,6 +263,48 @@ def inside(root, path):
     if os.path.commonpath([os.path.normcase(root), os.path.normcase(full)]) != os.path.normcase(root):
         raise ValueError("Ta ścieżka wychodzi poza folder agenta")
     return full
+
+# Gra w bocznej przeglądarce: osobny adres (inny port niż aplikacja), więc jej skrypty nie dostaną się do API.
+# Oddaje tylko pliki gry z folderu agenta i tylko pod tajnym adresem, którego obce strony nie znają.
+PLAY_TOKEN = secrets.token_urlsafe(16)
+PLAY_TYPES = (".html", ".htm", ".js", ".css", ".json", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".ico",
+              ".wav", ".mp3", ".ogg", ".woff", ".woff2", ".glb")
+play_server = None
+
+class Play(SimpleHTTPRequestHandler):
+    def send_head(self):
+        path = urllib.parse.unquote(urllib.parse.urlsplit(self.path).path)
+        name = path.removeprefix(f"/{PLAY_TOKEN}/")
+        port = self.server.server_port
+        try:
+            if name == path or self.headers.get("Host") not in (f"127.0.0.1:{port}", f"localhost:{port}"):
+                raise ValueError
+            if not name.lower().endswith(PLAY_TYPES) or any(part.startswith(".") for part in re.split(r"[/\\]", name)):
+                raise ValueError
+            full = inside(folder(), name)
+            f = open(full, "rb")
+        except (OSError, ValueError):
+            self.send_error(404)
+            return None
+        self.send_response(200)
+        self.send_header("Content-Type", self.guess_type(full))
+        self.send_header("Content-Length", str(os.fstat(f.fileno()).st_size))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        return f
+
+    def log_message(self, *args):
+        pass
+
+def play(path):
+    """Adres, pod którym boczna przeglądarka otworzy grę z folderu."""
+    global play_server
+    if not folder() or not os.path.isfile(inside(folder(), path)):
+        raise ValueError("Nie widzę pliku gry w wybranym folderze")
+    if not play_server:
+        play_server = ThreadingHTTPServer(("127.0.0.1", 0), Play)
+        threading.Thread(target=play_server.serve_forever, daemon=True).start()
+    return f"http://127.0.0.1:{play_server.server_port}/{PLAY_TOKEN}/" + urllib.parse.quote(path.replace("\\", "/"))
 
 def tool(step):
     root = folder()
@@ -593,6 +635,12 @@ class Handler(SimpleHTTPRequestHandler):
             return
         if self.headers.get("Content-Type") != "application/json":
             return self.send_error(404)
+        if self.path == "/api/play":
+            try:
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                return self.json({"url": play(str(body["path"]))})
+            except Exception as e:
+                return self.json({"error": str(e)})
         if self.path == "/api/quit":  # zamknięcie okna zamyka też silnik Studia
             if studio.comfy_process and studio.comfy_process.poll() is None:
                 studio.comfy_process.terminate()

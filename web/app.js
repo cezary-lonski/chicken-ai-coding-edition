@@ -806,6 +806,29 @@ function heard(chat, reply) {
   return { text, box: message(reply).children[0] };
 }
 
+// „odpal grę w przeglądarce” otwiera ostatnio zapisaną grę w bocznym panelu, zamiast ją przepisywać
+const PLAY = /^\s*(prosz[eę]\s+)?(odpal|uruchom|otw[oó]rz|w[lł][aą]cz|poka[zż])(\s+mi)?(\s+(t[eęaą]|now[aą]))?(\s+(gr[eęaę]|go|j[aą]))?(\s+(w|na)(\s+tej)?(\s+bocznej)?(\s+(przegl[aą]darce|przegl[aą]dark[eę]|boku)))?\s*[.!]?\s*$/iu;
+function playCommand(text, clear) {
+  if (mode !== 'code' || !folder || !PLAY.test(text)) return null;
+  const path = current?.messages.flatMap(m => m.steps || []).map(x => x.label).filter(x => /^Zapisuje .*\.html?$/i.test(x)).map(x => x.slice(9)).at(-1);
+  if (!path) return null;
+  return (async () => {
+    const chat = current;
+    let answer;
+    if (!['max', 'ultra'].includes(window.Konto?.plan())) answer = 'Przeglądarka jest od planu Max. Plik gry: ' + path;
+    else if (!window.chickenBrowser) answer = 'Boczna przeglądarka działa tylko w oknie aplikacji na komputerze.';
+    else try {
+      const r = await (await fetch('api/play', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path }) })).json();
+      if (r.error) throw new Error(r.error);
+      window.chrome.webview.postMessage('browser:' + r.url);
+      answer = `Otworzyłem grę w bocznej przeglądarce (${path}). Kliknij w nią, żeby działały klawisze.`;
+    } catch (e) { answer = 'Błąd: ' + e.message; }
+    chat.messages.push({ role: 'user', content: text }, { role: 'assistant', content: answer, info: 'Przeglądarka' });
+    clear();
+    save(); draw();
+  })();
+}
+
 // za co należą się monetki: gotowy plik z generatora albo napisany kod
 function earned(m) {
   const file = String(m.media || '');
@@ -862,6 +885,8 @@ async function send(queued) {
     clear(); save(); draw();
     return;
   }
+  const game = playCommand(text, clear);
+  if (game) return game;
   const tab = window.chickenBrowser && window.tabCommand?.(text, clear);
   if (tab) return tab;
   // przeglądarka była przed chwilą w użyciu: „załóż konto” dotyczy tej strony, nawet po zwykłej odpowiedzi w międzyczasie
