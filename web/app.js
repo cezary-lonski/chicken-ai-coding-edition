@@ -699,6 +699,8 @@ async function send(queued) {
   if (!text) return;
   const clear = () => { if (queued === undefined && $('#input').value.trim() === text) $('#input').value = ''; };
   if (/(z )?innego (komputera|urz[aą]dzenia)/i.test(text) && await window.Projects?.fromOtherDevice()) return;
+  const tab = window.chickenBrowser && window.tabCommand?.(text, clear);
+  if (tab) return tab;
   const url = site(text, current?.messages.at(-1)?.info === 'Przeglądarka');
   if (url !== null) return browse(text, url, clear);
   const made = mode === 'chat' && intent(text);

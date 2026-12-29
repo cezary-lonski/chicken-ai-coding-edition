@@ -1,7 +1,9 @@
 // ChickenAI.exe - własne okno aplikacji: aktualizuje, uruchamia serwer i pokazuje go w WebView2.
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.IO;
 using System.Net;
 using System.Runtime.InteropServices;
@@ -22,10 +24,15 @@ class ChickenAI : Form
     bool started, saving, saved;
     string newVersion;  // ustawione, gdy updater znalazł nowsze wydanie
     // wbudowana przeglądarka: panel z prawej, z osobnym profilem (bez kont i haseł użytkownika)
-    readonly Panel pane = new Panel { Dock = DockStyle.Right, Visible = false };
-    readonly Splitter splitter = new Splitter { Dock = DockStyle.Right, Width = 6, Visible = false, BackColor = Color.FromArgb(228, 218, 195) };
-    readonly WebView2 site = new WebView2 { Dock = DockStyle.Fill };
-    readonly TextBox address = new TextBox { Dock = DockStyle.Fill, Font = new Font("Segoe UI", 11) };
+    static readonly Color Cream = Color.FromArgb(243, 237, 224);
+    readonly Panel pane = new Panel { Dock = DockStyle.Right, Visible = false, BackColor = Color.FromArgb(243, 237, 224) };
+    readonly Splitter splitter = new Splitter { Dock = DockStyle.Right, Width = 6, Visible = false, BackColor = Color.FromArgb(243, 237, 224) };
+    readonly WebView2 bar = new WebView2 { Dock = DockStyle.Top };  // karty i adres: web/browser.html
+    readonly Panel frame = new Panel { Dock = DockStyle.Fill, Padding = new Padding(4, 2, 10, 10) };
+    readonly Panel host = new Panel { Dock = DockStyle.Fill, BackColor = Color.White };
+    readonly List<WebView2> tabs = new List<WebView2>();
+    int active;
+    CoreWebView2Environment siteEnv;
     Task siteReady;
 
     [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
@@ -160,42 +167,150 @@ class ChickenAI : Form
         return "Aplikacja nie wystartowała. Uruchom instalator jeszcze raz.";
     }
 
-    static Button Tool(string text, DockStyle dock, Action click)
+    const string NewTabPage = "<!DOCTYPE html><meta charset=utf-8><title>Nowa karta</title><body style='margin:0;height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;background:#fbf7ee;color:#33261a;font:16px Segoe UI,sans-serif'><h1 style='margin:0'>Chicken AI</h1><form action='https://duckduckgo.com/' style='width:min(440px,80vw)'><input name=q autofocus placeholder='Szukaj w internecie' style='box-sizing:border-box;width:100%;height:46px;border-radius:23px;border:1.5px solid #e4dac3;padding:0 20px;font:inherit;outline-color:#fdb913'></form>";
+
+    static void Round(Control control, int radius)
     {
-        var b = new Button { Text = text, Dock = dock, Width = 40, FlatStyle = FlatStyle.Flat, Font = new Font("Segoe UI", 11) };
-        b.FlatAppearance.BorderSize = 0;
-        b.Click += (s, e) => click();
-        return b;
+        if (control.Width <= radius * 2 || control.Height <= radius * 2) return;
+        int d = radius * 2;
+        using (var path = new GraphicsPath())
+        {
+            path.AddArc(0, 0, d, d, 180, 90);
+            path.AddArc(control.Width - d, 0, d, d, 270, 90);
+            path.AddArc(control.Width - d, control.Height - d, d, d, 0, 90);
+            path.AddArc(0, control.Height - d, d, d, 90, 90);
+            path.CloseFigure();
+            control.Region = new Region(path);
+        }
     }
 
     async Task PrepareSite()
     {
-        var bar = new Panel { Dock = DockStyle.Top, Height = 40, Padding = new Padding(6), BackColor = Color.FromArgb(243, 237, 224) };
+        float scale;
+        using (var g = CreateGraphics()) scale = g.DpiX / 96f;
+        bar.Height = (int)(90 * scale);
+        host.Resize += (s, e) => Round(host, (int)(14 * scale));
+        frame.Controls.Add(host);
         // ostatni dodany dokuje się pierwszy
-        bar.Controls.Add(address);
-        bar.Controls.Add(Tool("⟳", DockStyle.Left, () => site.CoreWebView2.Reload()));
-        bar.Controls.Add(Tool("→", DockStyle.Left, () => site.CoreWebView2.GoForward()));
-        bar.Controls.Add(Tool("←", DockStyle.Left, () => site.CoreWebView2.GoBack()));
-        bar.Controls.Add(Tool("✕", DockStyle.Right, () => ShowSite(false)));
-        pane.Controls.Add(site);
+        pane.Controls.Add(frame);
         pane.Controls.Add(bar);
-        var env = await CoreWebView2Environment.CreateAsync(null, Path.Combine(Local, @"ChickenAICoding\przegladarka"));
-        await site.EnsureCoreWebView2Async(env);
-        var core = site.CoreWebView2;
-        core.NewWindowRequested += (s, e) => { e.Handled = true; Open(e.Uri); };
-        // strony z internetu nie mają czego szukać w samej aplikacji
-        core.NavigationStarting += (s, e) => { if (e.Uri.Contains("//127.0.0.1:8737") || e.Uri.Contains("//localhost:8737")) e.Cancel = true; };
-        core.SourceChanged += (s, e) => { address.Text = core.Source == "about:blank" ? "" : core.Source; };
-        address.KeyDown += (s, e) =>
+        siteEnv = await CoreWebView2Environment.CreateAsync(null, Path.Combine(Local, @"ChickenAICoding\przegladarka"));
+        await bar.EnsureCoreWebView2Async(siteEnv);
+        bar.CoreWebView2.SetVirtualHostNameToFolderMapping("chicken.splash", Path.Combine(Dir, "web"), CoreWebView2HostResourceAccessKind.Allow);
+        bar.CoreWebView2.WebMessageReceived += (s, e) =>
         {
-            if (e.KeyCode != Keys.Enter) return;
-            e.SuppressKeyPress = true;
-            var text = address.Text.Trim();
+            if (!e.Source.StartsWith("https://chicken.splash/browser.html")) return;
+            var message = e.TryGetWebMessageAsString();
+            BeginInvoke(new Action(async () => await Command(message)));
+        };
+        bar.CoreWebView2.Navigate("https://chicken.splash/browser.html");
+        await NewTab("");
+    }
+
+    // przyciski z paska przeglądarki
+    async Task Command(string message)
+    {
+        var colon = message.IndexOf(':');
+        var name = colon < 0 ? message : message.Substring(0, colon);
+        var value = colon < 0 ? "" : message.Substring(colon + 1);
+        int n;
+        bool tab = int.TryParse(value, out n) && n >= 0 && n < tabs.Count;
+        var core = tabs.Count > 0 ? tabs[active].CoreWebView2 : null;
+        if (name == "ready") Push();
+        else if (name == "new") await NewTab("");
+        else if (name == "tab" && tab) Choose(n);
+        else if (name == "close" && tab) await CloseTab(n);
+        else if (name == "hide") ShowSite(false);
+        else if (core == null) return;
+        else if (name == "back") core.GoBack();
+        else if (name == "forward") core.GoForward();
+        else if (name == "reload") core.Reload();
+        else if (name == "go")
+        {
+            var text = value.Trim();
             if (text.Length == 0) return;
             if (!text.StartsWith("http://") && !text.StartsWith("https://"))
                 text = text.Contains(".") && !text.Contains(" ") ? "https://" + text : "https://duckduckgo.com/?q=" + Uri.EscapeDataString(text);
             Open(text);
+        }
+    }
+
+    async Task NewTab(string url)
+    {
+        if (tabs.Count >= 8) { Open(url); return; }
+        var tab = new WebView2 { Dock = DockStyle.Fill };
+        host.Controls.Add(tab);
+        tabs.Add(tab);
+        Choose(tabs.Count - 1);
+        await tab.EnsureCoreWebView2Async(siteEnv);
+        var core = tab.CoreWebView2;
+        core.NewWindowRequested += (s, e) =>
+        {
+            e.Handled = true;
+            var target = e.Uri;
+            if (target.StartsWith("https://") || target.StartsWith("http://")) BeginInvoke(new Action(async () => await NewTab(target)));
         };
+        // strony z internetu nie mają czego szukać w samej aplikacji
+        core.NavigationStarting += (s, e) => { if (e.Uri.Contains("//127.0.0.1:8737") || e.Uri.Contains("//localhost:8737")) e.Cancel = true; };
+        core.SourceChanged += (s, e) => Push();
+        core.HistoryChanged += (s, e) => Push();
+        core.DocumentTitleChanged += (s, e) => Push();
+        if (url.StartsWith("https://") || url.StartsWith("http://")) core.Navigate(url);
+        else core.NavigateToString(NewTabPage);
+        Push();
+    }
+
+    void Choose(int n)
+    {
+        active = n;
+        for (int i = 0; i < tabs.Count; i++) tabs[i].Visible = i == n;
+        tabs[n].BringToFront();
+        Push();
+    }
+
+    async Task CloseTab(int n)
+    {
+        var tab = tabs[n];
+        tabs.RemoveAt(n);
+        host.Controls.Remove(tab);
+        tab.Dispose();
+        if (tabs.Count == 0)  // zamknięcie ostatniej karty chowa przeglądarkę
+        {
+            ShowSite(false);
+            await NewTab("");
+        }
+        else Choose(Math.Min(active > n ? active - 1 : active, tabs.Count - 1));
+    }
+
+    static string Quote(string text)
+    {
+        var quoted = new System.Text.StringBuilder("\"");
+        foreach (var c in text ?? "")
+            if (c == '"' || c == '\\') quoted.Append('\\').Append(c);
+            else if (c < ' ') quoted.Append(' ');
+            else quoted.Append(c);
+        return quoted.Append('"').ToString();
+    }
+
+    string Titles()
+    {
+        var titles = new List<string>();
+        foreach (var tab in tabs)
+        {
+            var core = tab.CoreWebView2;
+            titles.Add(Quote(core == null || core.DocumentTitle == "" || core.Source == "about:blank" ? "Nowa karta" : core.DocumentTitle));
+        }
+        return "[" + string.Join(",", titles.ToArray()) + "]";
+    }
+
+    void Push()
+    {
+        if (bar.CoreWebView2 == null || tabs.Count == 0) return;
+        var core = tabs[active].CoreWebView2;
+        var url = core == null || core.Source == "about:blank" ? "" : core.Source;
+        bar.CoreWebView2.PostWebMessageAsString("{\"tabs\":" + Titles() + ",\"active\":" + active + ",\"url\":" + Quote(url)
+            + ",\"back\":" + (core != null && core.CanGoBack ? "true" : "false")
+            + ",\"forward\":" + (core != null && core.CanGoForward ? "true" : "false") + "}");
     }
 
     void ShowSite(bool show)
@@ -206,7 +321,8 @@ class ChickenAI : Form
 
     void Open(string url)
     {
-        if (url.StartsWith("https://") || url.StartsWith("http://")) site.CoreWebView2.Navigate(url);
+        if (tabs.Count > 0 && tabs[active].CoreWebView2 != null && (url.StartsWith("https://") || url.StartsWith("http://")))
+            tabs[active].CoreWebView2.Navigate(url);
     }
 
     async Task Browse(string url)
@@ -218,7 +334,7 @@ class ChickenAI : Form
     }
 
     // AI steruje stroną w panelu: aplikacja przysyła {"id":1,"method":"…","params":{…}}, a tylko te polecenia wolno wykonać
-    static readonly string[] Allowed = { "Runtime.evaluate", "Page.captureScreenshot", "Input.dispatchMouseEvent", "Input.dispatchKeyEvent", "Input.insertText" };
+    static readonly string[] Allowed = { "Runtime.evaluate", "Page.captureScreenshot", "Input.dispatchMouseEvent", "Input.dispatchKeyEvent", "Input.insertText", "Tabs.list", "Tabs.new", "Tabs.select", "Tabs.close" };
 
     async Task Control(string message)
     {
@@ -229,7 +345,19 @@ class ChickenAI : Form
         {
             await Browse("");
             var args = message.Substring(head.Length, message.Length - head.Length - 1);
-            reply = "{\"id\":" + id + ",\"result\":" + await site.CoreWebView2.CallDevToolsProtocolMethodAsync(head.Groups[2].Value, args) + "}";
+            var method = head.Groups[2].Value;
+            string result;
+            if (method.StartsWith("Tabs."))
+            {
+                var url = Regex.Match(args, "\"url\":\"(https?://[^\"\\\\]*)\"");
+                var n = Regex.Match(args, "\"n\":(\\d{1,3})");
+                if (method == "Tabs.new") await NewTab(url.Success ? url.Groups[1].Value : "");
+                if (method == "Tabs.close") await CloseTab(active);
+                if (method == "Tabs.select" && n.Success && int.Parse(n.Groups[1].Value) < tabs.Count) Choose(int.Parse(n.Groups[1].Value));
+                result = "{\"tabs\":" + Titles() + ",\"active\":" + active + "}";
+            }
+            else result = await tabs[active].CoreWebView2.CallDevToolsProtocolMethodAsync(method, args);
+            reply = "{\"id\":" + id + ",\"result\":" + result + "}";
         }
         catch (Exception x) { reply = "{\"id\":" + id + ",\"error\":\"" + x.Message.Replace("\\", " ").Replace("\"", "'").Replace("\r", " ").Replace("\n", " ") + "\"}"; }
         view.CoreWebView2.PostWebMessageAsString(reply);

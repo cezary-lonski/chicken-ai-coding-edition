@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<title>Pasek przeglądarki</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #f3ede0; color: #33261a; font: 13px "Segoe UI", sans-serif; user-select: none; }
+  button { font: inherit; color: inherit; border: 0; background: none; cursor: pointer; display: grid; place-items: center; flex: none; padding: 0; }
+  button:hover:not(:disabled) { background: #e8dec6; }
+  button:disabled { opacity: .35; cursor: default; }
+  svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .row { display: flex; align-items: center; gap: 6px; padding: 0 8px; }
+  #top { height: 42px; padding-top: 6px; }
+  #tabs { flex: 1; min-width: 0; display: flex; gap: 4px; align-items: center; }
+  .tab { flex: 0 1 190px; min-width: 0; height: 32px; display: flex; align-items: center; gap: 4px; padding: 0 6px 0 14px; border-radius: 16px; background: #eae2cd; cursor: pointer; }
+  .tab:hover { background: #e8dec6; }
+  .tab.on { background: #fff; box-shadow: 0 1px 4px #33261a22; font-weight: 600; }
+  .tab span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tab button { width: 20px; height: 20px; border-radius: 50%; }
+  .tab button svg { width: 11px; height: 11px; }
+  .round { width: 32px; height: 32px; border-radius: 50%; }
+  #bottom { height: 46px; }
+  #address { flex: 1; min-width: 0; height: 34px; border: 1.5px solid #e4dac3; border-radius: 17px; background: #fff; padding: 0 16px; font: inherit; color: inherit; outline: 0; user-select: text; }
+  #address:focus { border-color: #fdb913; box-shadow: 0 0 0 3px #fdb91333; }
+</style>
+<div class="row" id="top">
+  <div id="tabs"></div>
+  <button class="round" id="new" title="Nowa karta"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+  <button class="round" id="hide" title="Zamknij przeglądarkę"><svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6M19 5v14"/></svg></button>
+</div>
+<div class="row" id="bottom">
+  <button class="round" id="back" title="Wstecz"><svg viewBox="0 0 24 24"><path d="M19 12H5M11 6l-6 6 6 6"/></svg></button>
+  <button class="round" id="forward" title="Dalej"><svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
+  <button class="round" id="reload" title="Odśwież"><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/></svg></button>
+  <input id="address" placeholder="Wpisz adres albo czego szukasz" spellcheck="false" autocomplete="off">
+</div>
+<script>
+'use strict';
+const $ = s => document.querySelector(s);
+const send = m => window.chrome?.webview?.postMessage(m);
+const X = '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+for (const id of ['new', 'hide', 'back', 'forward', 'reload']) $('#' + id).onclick = () => send(id);
+$('#address').onkeydown = e => { if (e.key === 'Enter') { send('go:' + e.target.value); e.target.blur(); } };
+$('#address').onfocus = e => e.target.select();
+
+// stan przysyła aplikacja; tytuły stron wstawiane tylko jako tekst
+function show(s) {
+  $('#tabs').replaceChildren(...s.tabs.map((title, i) => {
+    const tab = document.createElement('div'), name = document.createElement('span'), close = document.createElement('button');
+    tab.className = 'tab' + (i === s.active ? ' on' : ''); tab.title = title;
+    name.textContent = title;
+    close.innerHTML = X; close.title = 'Zamknij kartę';
+    close.onclick = e => { e.stopPropagation(); send('close:' + i); };
+    tab.onclick = () => send('tab:' + i);
+    tab.onauxclick = e => { if (e.button === 1) send('close:' + i); };
+    tab.append(name, close);
+    return tab;
+  }));
+  if (document.activeElement !== $('#address')) $('#address').value = s.url;
+  $('#back').disabled = !s.back;
+  $('#forward').disabled = !s.forward;
+}
+window.chrome?.webview?.addEventListener('message', e => show(JSON.parse(e.data)));
+send('ready');
+</script>

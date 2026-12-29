@@ -44,6 +44,7 @@ async function look() {
   const page = await run(LOOK);
   if (!page) throw new Error('Strona jeszcze się nie wczytała.');
   const shot = await cdp('Page.captureScreenshot', { format: 'jpeg', quality: 50 });
+  Object.assign(page, await cdp('Tabs.list'));
   return { page, image: shot.data };
 }
 
@@ -69,6 +70,41 @@ async function press(name, times) {
 
 // kliknięcia, których nie da się cofnąć, wymagają zgody
 const RISKY = /kup|zap[lł]a[cć]|p[lł]ac|zam[oó]w|usu[nń]|skasuj|wy[sś]lij|opublikuj|zaloguj|zarejestruj|buy|pay|order|delete|remove|send|submit|sign/i;
+
+// wprost wydane polecenia o kartach wykonuje od razu: mały model je myli
+function tabAsk(text) {
+  const t = text.trim();
+  if (!/kart[aęyeę]?(?!\p{L})|karcie/iu.test(t)) return null;
+  if (/^(proszę\s+|prosze\s+)?zamknij\s+(t[aąeę]\s+|aktualn\S+\s+|obecn\S+\s+)?kart/iu.test(t)) return { op: 'close' };
+  if (/^(proszę\s+|prosze\s+)?(otw[oó]rz|odpal|dodaj|zr[oó]b|daj)\s+(mi\s+)?(now[aą]\s+kart|w\s+nowej\s+karcie)|w nowej karcie/iu.test(t)) {
+    const found = t.match(/https?:\/\/\S+|(?<![\w@.-])(?:[\w-]+\.)+(?:pl|com|net|org|io|dev|eu|app|gg|tv|edu|gov)(?![\w-])(?:\/\S*)?/i)?.[0].replace(/[.,!?)]+$/, '');
+    return { op: 'new', url: found && (/^https?:/i.test(found) ? found : 'https://' + found) };
+  }
+  if (!/(prze[lł][aą]cz|przejd[zź]|wr[oó][cć]|poka[zż]|otw[oó]rz)/iu.test(t)) return null;
+  const word = t.match(/(pierwsz|drug|trzeci|czwart|pi[aą]t)\p{L}*\s+kart|kart\p{L}*\s+(?:numer\s+|nr\s+)?(\d)|(\d)\.?\s+kart/iu);
+  if (!word) return null;
+  const n = word[1] ? ['pierwsz', 'drug', 'trzeci', 'czwart', 'pi'].findIndex(w => word[1].toLowerCase().startsWith(w)) : (word[2] || word[3]) - 1;
+  return { op: 'select', n };
+}
+
+window.tabCommand = function (text, clear) {
+  const want = tabAsk(text);
+  if (!want || !['max', 'ultra'].includes(window.Konto?.plan())) return null;
+  return (async () => {
+    if (!current) { current = { title: text.slice(0, 40), mode, messages: [], tokens: 0 }; chats.unshift(current); }
+    const chat = current;
+    let answer;
+    try {
+      const params = want.op === 'new' ? { url: want.url ? new URL(want.url).href : '' } : want.op === 'select' ? { n: want.n } : {};
+      window.chrome.webview.postMessage('browser:');
+      const { tabs, active } = await cdp('Tabs.' + want.op, params);
+      answer = want.op === 'close' ? 'Zamknąłem kartę.' : `Otwarta karta ${active + 1} z ${tabs.length}: ${tabs[active]}.`;
+    } catch (e) { answer = 'Błąd: ' + e.message; }
+    chat.messages.push({ role: 'user', content: text }, { role: 'assistant', content: answer, info: 'Przeglądarka' });
+    clear();
+    save(); draw();
+  })();
+};
 
 window.browserAgent = async function (task, url, clear) {
   if (!current) { current = { title: task.slice(0, 40), mode, messages: [], tokens: 0 }; chats.unshift(current); }
@@ -121,6 +157,15 @@ window.browserAgent = async function (task, url, clear) {
       } else if (s.action === 'klawisz') {
         what = `Naciskam: ${s.key} × ${Math.max(s.times | 0, 1)}`;
         await press(s.key, s.times);
+      } else if (s.action === 'karta') {
+        const text = String(s.text || '').trim();
+        const to = /^https?:\/\//i.test(text) ? text : /^\S+\.\S+$/.test(text) ? 'https://' + text : 'https://duckduckgo.com/?q=' + encodeURIComponent(text);
+        what = `Nowa karta: ${to}`;
+        allowed = await ask(`Otworzyć w nowej karcie ${to}?`, 'Otwórz');
+        if (allowed) { await cdp('Tabs.new', { url: new URL(to).href }); await sleep(2500); }
+      } else if (s.action === 'przelacz') {
+        what = `Przechodzę na kartę „${page.tabs[s.n] || s.n}”`;
+        await cdp('Tabs.select', { n: s.n | 0 });
       } else {
         what = 'Przewijam w dół';
         await run('scrollBy(0, innerHeight * 0.8)');
