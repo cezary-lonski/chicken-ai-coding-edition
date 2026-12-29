@@ -670,7 +670,7 @@ async function agent(text, clear) {
   clear();
   draw();
   const reply = { role: 'assistant', content: '', steps: [], notes: [], info: 'Koder' };
-  let box = message(reply).children[0], note = '', tokens = 0, plan = [], at = [], live = null, status = 'Czytam, o co chodzi…';
+  let box = message(reply).children[0], note = '', tokens = 0, plan = [], at = [], scene = null, code = '', status = 'Czytam, o co chodzi…';
   busy = new AbortController();
   paintSend();
   const paint = () => {
@@ -680,7 +680,7 @@ async function agent(text, clear) {
     for (const n of reply.notes) box.append(el('div', 'agent-note', n));
     if (note) box.append(el('div', 'text', note));
     box.append(thinking(status));
-    if (live) box.append(live);
+    if (scene) box.append(scene);
     $('#log').scrollTop = $('#log').scrollHeight;
   };
   const show = next => { status = next; paint(); };
@@ -723,14 +723,11 @@ async function agent(text, clear) {
         if (added) { box = added.box; job += '\nDodatkowo: ' + added.text; }
         let draft = '', errors = [];
         for (let attempt = 0; attempt < 4 && !at.includes(i); attempt++) {
-          live = el('pre', 'live-code');
+          code = '';
+          scene ||= Scena.scena(Scena.sceneFor(job), () => code);
           show(errors.length ? `Poprawiam błąd: ${errors[0]}` : `Koduję (${i + 1} z ${plan.length}): ${plan[i]}…`);
           const fix = errors.length ? '\n\nTest w przeglądarce pokazał błędy, napraw je:\n- ' + errors.join('\n- ') : '';
-          const w = await writing({ path: file, messages: [{ role: 'user', content: job + fix }], coding: $('#coding').value, tasks: plan, now: i, draft }, busy.signal, code => {
-            live.textContent = code.split('\n').slice(-14).join('\n');
-            $('#log').scrollTop = $('#log').scrollHeight;
-          });
-          live = null;
+          const w = await writing({ path: file, messages: [{ role: 'user', content: job + fix }], coding: $('#coding').value, tasks: plan, now: i, draft }, busy.signal, text => { code = text; });
           count(w.tokens);
           if (w.bad) continue;
           errors = [];
@@ -764,6 +761,7 @@ async function agent(text, clear) {
     reply.content = e.name === 'AbortError' ? '(zatrzymano)' : 'Błąd: ' + e.message;
   }
   busy = null;
+  if (scene) scene.done = true;
   if (plan.length) reply.todo = { plan, at };
   if (tokens) { chat.tokens += tokens; reply.info += ' · ' + tokens + ' tokenów'; }
   chat.messages.push(reply);

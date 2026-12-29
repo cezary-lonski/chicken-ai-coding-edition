@@ -320,8 +320,7 @@ nav div{transition:background .15s,padding .15s}nav div:hover{padding-left:14px}
 .todo li.ok{text-decoration:line-through}.todo li.ok::before{content:"✓";border-color:#3f9d4c;color:#3f9d4c;font:700 9px/12px sans-serif;text-align:center}
 .todo li.now{color:var(--ink);font-weight:600}.todo li.now::before{border-style:dotted;border-width:3px;border-color:var(--accent);animation:spin 1.6s linear infinite}
 .fact{display:flex;align-items:center;gap:8px;padding:3px 0}.fact span{flex:1;overflow-wrap:anywhere}.fact .round{width:26px;height:26px}
-.live-code{margin:8px 0;padding:10px 14px;border-radius:12px;background:#2b2118;color:#f7ead0;font:12px/1.45 Consolas,monospace;white-space:pre;overflow:hidden;max-height:250px;animation:codein .3s ease}
 @keyframes codein{from{opacity:0;transform:translateY(6px)}}
 .agent-note{margin:6px 0;padding-left:10px;border-left:3px solid var(--accent);font:14px/1.45 "Segoe UI",sans-serif;white-space:normal;animation:codein .3s ease}
-.live-code{min-height:56px;position:relative}.live-code::after{content:"";position:absolute;right:10px;bottom:8px;width:34px;height:34px;background:url(img/logo_t.png) center/contain no-repeat;transform-origin:50% 90%;animation:dziob .8s ease-in-out infinite}@keyframes dziob{0%,100%{transform:rotate(0)}50%{transform:rotate(24deg) translateY(3px)}}
 .tester{display:block;width:480px;max-width:100%;height:320px;margin:8px 0;border:2px solid var(--accent);border-radius:12px;background:#fff;pointer-events:none}
+.scene,#log canvas.scene{display:block;width:100%;max-width:640px;height:auto;margin:8px 0;border:1px solid #e7d9bd;border-radius:14px;image-rendering:pixelated}
