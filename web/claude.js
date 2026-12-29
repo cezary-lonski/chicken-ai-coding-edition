@@ -47,9 +47,10 @@ function mockup(code, lang) {
 }
 
 // lista zadań agenta: co zrobione, co teraz
-function todo(plan, at, done) {
+// still: praca już się skończyła lub stanęła, więc żaden punkt się nie kręci
+function todo(plan, at, still) {
   const list = make('ol', 'todo');
-  plan.forEach((step, i) => list.append(make('li', done || i < at ? 'ok' : i === at ? 'now' : '', step)));
+  plan.forEach((step, i) => list.append(make('li', i < at ? 'ok' : i === at && !still ? 'now' : '', step)));
   return list;
 }
 

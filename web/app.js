@@ -187,7 +187,7 @@ function message(m) {
     else if (!(m.live && m.making)) render(content, m.content);
     const steps = el('div');
     showSteps(steps, m.steps);
-    content.prepend(...(m.todo ? [Jak.todo(m.todo.plan, m.todo.at)] : []), ...steps.children);
+    content.prepend(...(m.todo ? [Jak.todo(m.todo.plan, m.todo.at, true)] : []), ...steps.children);
     if (m.media) {
       const isImage = /\.(png|jpg)$/.test(m.media), is3d = m.media.endsWith('.glb');
       const out = el(isImage ? 'img' : is3d ? 'model-viewer' : 'audio', isImage ? 'made' : '');
@@ -641,6 +641,9 @@ async function sprite(what) {
   return c.toDataURL('image/png');
 }
 
+// czaty, w których zgodziłeś się na zapis bez pytania (do zamknięcia aplikacji)
+const trusted = new WeakSet();
+
 async function agent(text, clear) {
   if (!current) { current = { title: text.slice(0, 40), mode, messages: [], tokens: 0 }; chats.unshift(current); }
   const chat = current;
@@ -711,6 +714,14 @@ async function agent(text, clear) {
         history.push({ role: 'user', content: 'Wynik:\nTen plik ma już dokładnie tę treść. Nie zapisuj go ponownie: uruchom go (run) albo zakończ (done).' });
         continue;
       }
+      if (s.action === 'write') {
+        const times = reply.steps.filter(x => x.label === 'Zapisuje ' + s.path).length;
+        if (times >= 2) {
+          if (++repeats === 3) { reply.content = 'Utknąłem: poprawiam w kółko ten sam plik. Sprawdź, co już powstało, i napisz, co zmienić.'; break; }
+          history.push({ role: 'user', content: `Wynik:\nPlik ${s.path} był już zapisany dwa razy. Zrób coś innego albo zakończ (done).` });
+          continue;
+        }
+      }
       // ten sam odczyt, obrazek czy polecenie drugi raz: nie wykonujemy, a za trzecim kończymy
       const same = s.action === 'write' ? '' : [s.action, s.path, s.command].join('|');
       if (same && tried.has(same) && !(s.action === 'run' && tried.get(same) !== written.size)) {
@@ -720,9 +731,15 @@ async function agent(text, clear) {
       }
       if (same) tried.set(same, written.size);
       let result, allowed = true;
-      if (s.action === 'write') allowed = await ask(`Zapisać plik ${s.path}?\n\n${String(s.content).split('\n').slice(0, 15).join('\n')}\n…`, 'Zapisz');
+      const save = async (message, ok) => {
+        if (trusted.has(chat)) return true;
+        const answer = await ask(message, ok, 'Zawsze w tej sesji');
+        if (answer === 'zawsze') trusted.add(chat);
+        return !!answer;
+      };
+      if (s.action === 'write') allowed = await save(`Zapisać plik ${s.path}?\n\n${String(s.content).split('\n').slice(0, 15).join('\n')}\n…`, 'Zapisz');
       if (s.action === 'run') allowed = await ask(`Uruchomić polecenie w folderze?\n\n${s.command}`, 'Uruchom');
-      if (s.action === 'image') allowed = await ask(`Narysować obrazek i zapisać jako ${s.path}?\n\n${s.content}`, 'Narysuj');
+      if (s.action === 'image') allowed = await save(`Narysować obrazek i zapisać jako ${s.path}?\n\n${s.content}`, 'Narysuj');
       if (busy.signal.aborted) throw new DOMException('', 'AbortError');
       if (allowed) {
         let t;
@@ -736,6 +753,7 @@ async function agent(text, clear) {
       const what = { image: 'Rysuje ' + s.path, list: 'Przegląda folder', read: 'Czyta ' + s.path, write: 'Zapisuje ' + s.path, run: 'Uruchamia: ' + s.command }[s.action] || s.action;
       if (s.action !== 'list' && s.action !== 'read') window.chickenSync?.();
       reply.steps.push({ label: what + (allowed ? '' : ' (odrzucone)'), detail: result.slice(0, 3000) });
+      if (allowed && !result.startsWith('Błąd') && !Number.isInteger(s.at)) at = Math.max(0, Math.min(at + 1, plan.length - 1));
       history.push({ role: 'user', content: 'Wynik:\n' + result });
     }
   } catch (e) {

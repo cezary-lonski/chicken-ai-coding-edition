@@ -8,15 +8,16 @@ function open(message, buttons) {
     for (const [label, value, cls] of buttons) {
       const b = document.createElement('button');
       b.textContent = label; b.className = cls; b.autofocus = value;
-      b.onclick = () => d.close(value ? 'tak' : '');
+      b.onclick = () => d.close(value === true ? 'tak' : value || '');
       row.append(b);
     }
     d.append(img, text, row);
-    d.onclose = () => { resolve(d.returnValue === 'tak'); d.remove(); };  // Esc = nie
+    d.onclose = () => { resolve(d.returnValue === 'zawsze' ? 'zawsze' : d.returnValue === 'tak'); d.remove(); };  // Esc = nie
     document.body.append(d);
     d.showModal();
   });
 }
 window.tell = message => open(message, [['OK', true, 'primary']]);
-window.ask = (message, ok = 'Tak') => open(message, [['Anuluj', false, ''], [ok, true, 'primary']]);
+// z „always” dochodzi trzeci przycisk, a odpowiedzią może być 'zawsze'
+window.ask = (message, ok = 'Tak', always) => open(message, [['Anuluj', false, ''], ...(always ? [[always, 'zawsze', '']] : []), [ok, true, 'primary']]);
 })();

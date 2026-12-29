@@ -276,6 +276,8 @@ def tool(step):
         return text[:12000] + ("\n(dalej ucięte)" if len(text) > 12000 else "")
     if action == "write":
         full = inside(root, step.get("path"))
+        if full.lower().endswith((".mp3", ".wav", ".ogg", ".jpg", ".jpeg", ".gif", ".glb", ".zip", ".exe")):
+            raise ValueError("Tego pliku nie da się zapisać jako tekst. Dźwięki rób w JavaScripcie (Web Audio), a grafiki akcją image (.png).")
         os.makedirs(os.path.dirname(full), exist_ok=True)
         content = str(step.get("content", ""))
         if full.lower().endswith(".png") and content.startswith("data:image/png;base64,"):
