@@ -23,6 +23,7 @@ class ChickenAI : Form
     readonly Label info = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, Font = new Font("Segoe UI", 14) };
     bool started, saving, saved;
     string newVersion;  // ustawione, gdy updater znalazł nowsze wydanie
+    static bool restart;
     // wbudowana przeglądarka: panel z prawej, z osobnym profilem (bez kont i haseł użytkownika)
     static readonly Color Cream = Color.FromArgb(243, 237, 224);
     readonly Panel pane = new Panel { Dock = DockStyle.Right, Visible = false, BackColor = Color.FromArgb(243, 237, 224) };
@@ -151,12 +152,15 @@ class ChickenAI : Form
             if (Get("") != null) return "W tle działa jeszcze stara wersja. Uruchom komputer ponownie i włącz aplikację.";
         }
         var clock = Stopwatch.StartNew();
+        var built = File.GetLastWriteTimeUtc(Application.ExecutablePath);
         using (var update = Python("updater.py", Progress))
             if (!update.WaitForExit(120000)) update.Kill();
             else update.WaitForExit();  // doczytaj ostatnie linijki
         // animacja nie może tylko mignąć, a "Zainstalowano" ma dać się przeczytać
         Thread.Sleep(newVersion != null ? 1500 : (int)Math.Max(0, 1200 - clock.ElapsedMilliseconds));
         Splash("check", "Uruchamiam Chicken AI…", "", 0);
+        // aktualizacja podmieniła też to okno: stary program nie zna nowych poleceń, więc startuje od nowa
+        if (File.GetLastWriteTimeUtc(Application.ExecutablePath) != built) { restart = true; return null; }
         Python("app.py --no-window");
         started = true;
         for (int i = 0; i < 60; i++)
@@ -379,6 +383,7 @@ class ChickenAI : Form
             await Task.WhenAny(loaded.Task, Task.Delay(5000));
             var problem = await Task.Run(() => Server());
             if (problem != null) { info.Text = problem; info.BringToFront(); return; }
+            if (restart) { saved = true; Close(); return; }
             // linki na zewnątrz otwierają się w zwykłej przeglądarce
             view.CoreWebView2.NewWindowRequested += (s, e) =>
             {
@@ -420,5 +425,6 @@ class ChickenAI : Form
             Application.EnableVisualStyles();
             Application.Run(new ChickenAI());
         }
+        if (restart) Process.Start(Application.ExecutablePath);  // dopiero po zwolnieniu blokady jednego okna
     }
 }

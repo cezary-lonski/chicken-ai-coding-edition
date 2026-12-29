@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="pl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Chicken AI Programming</title><link rel="icon" href="img/chicken.ico"><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="icons.css"></head>
-<body>
+<body data-tier="free">
 <aside id="side">
   <div class="brand"><img src="img/logo_t.png" alt=""><b>Chicken AI</b><button class="icon" data-toggle-side title="Zwiń panel" data-ic="sidebar"></button></div>
   <div class="modes"><button data-mode="chat">Chat</button><button data-mode="code">Code</button></div>
@@ -14,7 +14,7 @@
   <nav id="chats"></nav>
   <div class="plan">
     <div class="me-row">
-    <details class="menu" id="me-menu"><summary><i id="initial">G</i><span id="who">Gość</span><b>⌃</b></summary>
+    <details class="menu" id="me-menu"><summary><i id="initial">G</i><span id="who">Gość</span><b data-ic="chevron" title="Rozwiń menu"></b></summary>
       <div>
         <small id="menu-name">Nie zalogowano</small>
         <button id="settings-btn" data-ic="settings"><span>Ustawienia</span><small>Ctrl+,</small></button>
@@ -37,7 +37,7 @@
   </div>
 </aside>
 <main>
-  <header><button id="menu" class="icon" title="Pokaż lub ukryj panel" data-ic="menu"></button><span id="title"></span><button id="browser-btn" title="Wbudowana przeglądarka (od planu Max)" data-ic="globe">Przeglądarka</button></header>
+  <header><button id="menu" class="icon" title="Pokaż lub ukryj panel" data-ic="menu"></button><span id="title"></span><button id="browser-btn" data-min="max" title="Wbudowana przeglądarka (od planu Max)" data-ic="globe">Przeglądarka</button></header>
   <section id="log"></section>
   <section id="page" hidden></section>
   <footer>
@@ -45,7 +45,7 @@
     <div class="box">
       <textarea id="input" rows="1"></textarea>
       <div class="bar">
-        <details class="menu" id="plus"><summary class="icon" title="Dodaj" data-ic="plus"></summary>
+        <details class="menu" id="plus" data-min="pro"><summary class="icon" title="Dodaj" data-ic="plus"></summary>
           <div>
             <button id="make-image" title="Z opisu w polu" data-ic="image">Utwórz obraz</button>
             <button id="make-music" title="Z opisu w polu" data-ic="music">Utwórz muzykę</button>
@@ -57,10 +57,10 @@
         <details class="menu right" id="picker"><summary></summary>
           <div>
             <div id="efforts"></div>
-            <hr>
-            <label>Obrazy <select class="gen" id="graphic"><option>szybki</option><option>dokładny</option></select></label>
-            <label>Muzyka <select class="gen" id="music"><option>szybki</option><option>dokładny</option></select></label>
-            <label>3D <select class="gen" id="three"><option>szybki</option><option>dokładny</option></select></label>
+            <hr data-min="pro">
+            <label data-min="pro">Obrazy <select class="gen" id="graphic"><option>szybki</option><option>dokładny</option></select></label>
+            <label data-min="pro">Muzyka <select class="gen" id="music"><option>szybki</option><option>dokładny</option></select></label>
+            <label data-min="pro">3D <select class="gen" id="three"><option>szybki</option><option>dokładny</option></select></label>
             <select id="effort" hidden><option value="szybki">szybki</option><option value="normalny" selected>normalny</option><option value="madry">mądry</option></select>
             <select id="coding" hidden><option value="szybki" selected>szybki</option><option value="madry">mądry</option></select>
           </div>
@@ -85,26 +85,29 @@
     <input id="project-name" placeholder="nazwa projektu" maxlength="60" required>
     <input id="project-repo" placeholder="repozytorium https://… (niekoniecznie)" maxlength="200">
     <label><input type="radio" name="where" value="local" checked> Tylko na tym komputerze</label>
-    <label><input type="radio" name="where" value="cloud" id="where-cloud"> Na komputerze i kopia w chmurze</label>
+    <label data-min="pro"><input type="radio" name="where" value="cloud" id="where-cloud"> Na komputerze i kopia w chmurze</label>
     <small id="cloud-note"></small>
     <button class="primary">Wybierz folder i utwórz</button>
   </form>
   <button id="project-close">Anuluj</button>
 </dialog>
 <dialog id="settings" class="small">
-  <h2 data-ic="settings">Ustawienia</h2>
+  <header><h2>Ustawienia</h2><button id="settings-close" class="round" title="Zamknij" data-ic="close"></button></header>
   <h3>Użycie <small id="plan-name"></small></h3>
-  <div class="usage" data-use="3h"><div><b>Bieżąca sesja</b><span></span></div><progress max="100"></progress><small></small></div>
-  <div class="usage" data-use="week"><div><b>Limit tygodniowy</b><span></span></div><progress max="100"></progress><small></small></div>
-  <small id="total"></small>
+  <section>
+    <div class="usage" data-use="3h"><div><b>Bieżąca sesja</b><span></span></div><progress max="100"></progress><small></small></div>
+    <div class="usage" data-use="week"><div><b>Limit tygodniowy</b><span></span></div><progress max="100"></progress><small></small></div>
+    <small>Wszystkie rozmowy razem: <span id="total"></span></small>
+  </section>
   <h3>Dodatki</h3>
-  <button id="studio-btn" data-ic="studio">Studio</button>
-  <button id="games-btn" data-ic="game">Minigry</button>
-  <button id="phone-btn" title="Zlecenia z telefonu (plan Ultra)" data-ic="phone">Telefon: wył.</button>
-  <button id="settings-close">Zamknij</button>
+  <section class="rows">
+    <button id="studio-btn" data-min="pro" data-ic="studio" data-sub="Obrazy, muzyka i modele 3D">Studio</button>
+    <button id="games-btn" data-ic="game" data-sub="50 gier na czas czekania">Minigry</button>
+    <button id="phone-btn" data-min="ultra" title="Zlecenia z telefonu (plan Ultra)" data-ic="phone" data-sub="Zlecenia z telefonu liczy ten komputer (plan Ultra)">Telefon: wył.</button>
+  </section>
 </dialog>
 <dialog id="account" class="small">
-  <button id="account-close" data-ic="close">Zamknij</button><h2 data-ic="user">Chicken Account</h2>
+  <button id="account-close" class="round" title="Zamknij" data-ic="close"></button><h2 data-ic="user">Chicken Account</h2>
   <form id="login-form">
     <input id="login" placeholder="login" autocomplete="username" required pattern="[a-z0-9_]{3,20}">
     <input id="pass" type="password" placeholder="hasło (min. 8 znaków)" autocomplete="current-password" required minlength="8">
@@ -125,15 +128,15 @@
       <button class="primary">Zapłać</button>
     </form>
     <p><a href="https://kurczak.lonski.pl/przelew/" target="_blank" rel="noopener">Skąd wziąć kod? Zrób przelew na stronie</a></p>
-    <div class="prices">
-      <span></span><small>tydzień</small><small>miesiąc</small>
-      <b>Pro</b><button data-plan="pro" data-period="tydzien" data-ic="coin">500</button><button data-plan="pro" data-period="miesiac" data-ic="coin">1000</button>
-      <b>Max</b><button data-plan="max" data-period="tydzien" data-ic="coin">1500</button><button data-plan="max" data-period="miesiac" data-ic="coin">5000</button>
-      <b>Ultra</b><button data-plan="ultra" data-period="tydzien" data-ic="coin">3000</button><button data-plan="ultra" data-period="miesiac" data-ic="coin">10000</button>
-    </div>
+    <button type="button" id="plans-btn" class="primary" data-ic="upgrade">Zobacz plany</button>
     <button id="rescue">Nowy kod ratunkowy</button> <button id="logout">Wyloguj</button>
   </div>
   <p id="account-msg" role="status"></p>
+</dialog>
+<dialog id="upgrade">
+  <header><b>Ulepsz plan</b><button id="upgrade-close" class="round" title="Zamknij" data-ic="close"></button></header>
+  <div id="upgrade-body"></div>
+  <p id="upgrade-msg" role="status"></p>
 </dialog>
 <dialog id="games" class="small">
   <div><button id="games-close" title="Zamknij" data-ic="close"></button> <button id="game-pick">Wybierz mini grę</button> Tempo <select id="speed"><option value="0.7">wolne</option><option value="1">normalne</option><option value="1.35">szybkie</option></select></div>
@@ -163,4 +166,5 @@
 <script src="chats.js"></script>
 <script src="remote.js"></script>
 <script src="projects.js"></script>
+<script src="plans.js"></script>
 </body></html>

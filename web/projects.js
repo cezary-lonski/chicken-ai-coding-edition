@@ -88,7 +88,9 @@ async function backupLibrary(files, cloud, progress = () => {}) {
     const i = await info();
     if (!i || i.used + f.size > i.quota) continue;
     progress('Wysyłam do chmury: ' + f.name);
-    const blob = await (await fetch('media/' + f.name)).blob();
+    const res = await fetch('media/' + f.name);
+    if (!res.ok) continue;  // usunięty w międzyczasie: strony błędu nie wysyłamy
+    const blob = await res.blob();
     if (!(await store().upload(dir + '/' + f.name, blob, { contentType: 'application/octet-stream' })).error) cloud.push({ name: f.name });
   }
 }
@@ -146,15 +148,14 @@ async function showProjects() {
   const { projects } = await (await fetch('api/projects')).json();
   let rows = [];
   if (window.Konto?.uid()) rows = (await window.Konto.db().from('cloud_projects').select('id,name,updated_at,files')).data || [];
-  note.textContent = space(await info()) + ` · projekty w chmurze: ${rows.length} z 3`;
+  note.textContent = paid() ? space(await info()) + ` · projekty w chmurze: ${rows.length} z 3` : '';
   for (const p of projects) {
     const card = el('div', 'card'), row = el('div');
     row.append(button('Otwórz', guard(() => use(p))),
-      p.cloud ? icon('cloud', button('Zapisz teraz', guard(async () => { warned = ''; await push(p); await showProjects(); })))
+      ...(!paid() ? [] : [p.cloud ? icon('cloud', button('Zapisz teraz', guard(async () => { warned = ''; await push(p); await showProjects(); })))
         : icon('cloud', button('Włącz kopię', guard(async () => {
-          if (!paid()) return tell('Kopie w chmurze są od planu Pro.');
           p.cloud = true; await call('api/projects', { id: p.id, action: 'meta', cloud: true }); await push(p); await showProjects();
-        }))),
+        })))]),
       button('Usuń z listy', guard(async () => { if (await ask(`Usunąć „${p.name}” z listy? Pliki na dysku i kopia w chmurze zostają.`, 'Usuń')) { await call('api/projects', { id: p.id, action: 'forget' }); await showProjects(); } })));
     card.append(icon(p.cloud ? 'cloud' : 'projects', el('b', '', p.name)), el('small', '', p.folder), el('small', '', p.repo || ''), row);
     grid.append(card);
@@ -179,7 +180,7 @@ async function showProjects() {
 function newProject() {
   $('#project-form').reset();
   $('#where-cloud').disabled = !paid();
-  $('#cloud-note').textContent = paid() ? 'Hasła i klucze (.env, *.pem itp.) nie są wysyłane.' : 'Chmura jest od planu Pro.';
+  $('#cloud-note').textContent = paid() ? 'Hasła i klucze (.env, *.pem itp.) nie są wysyłane.' : '';
   $('#project').showModal();
 }
 $('#project-close').onclick = () => $('#project').close();
@@ -223,6 +224,20 @@ function opens(element, i) {
   element.onclick = e => { if (!from || Math.hypot(e.clientX - from[0], e.clientY - from[1]) < 6) preview(i); };
 }
 
+// usuwa plik z komputera i z chmury; po kolei z synchronizacją, żeby kopia nie wróciła w trakcie
+async function remove(name, inCloud) {
+  const where = inCloud ? 'z tego komputera i z chmury' : 'z tego komputera';
+  if (!await ask(`Usunąć ${name} ${where}? Tego nie da się cofnąć. W rozmowach, w których jest ten plik, przestanie się wyświetlać.`, 'Usuń')) return;
+  const job = queue.then(async () => {
+    if (inCloud) check(await store().remove([window.Konto.uid() + '/library/' + name]));  // najpierw chmura: gdy się nie uda, nic nie ginie
+    await call('api/library', { name, action: 'delete' });
+    known = 0;
+  });
+  queue = job.catch(() => {});
+  await job;
+  await showLibrary();
+}
+
 const KINDS = [['Wszystko', /./], ['Zdjęcia', /\.(png|jpg)$/], ['Modele 3D', /\.glb$/], ['Muzyka', /\.(flac|mp3|wav)$/]];
 let kind = 0;
 
@@ -235,18 +250,19 @@ async function showLibrary() {
   let cloud = window.Konto?.uid() ? (await store().list(dir, { limit: 1000 })).data || [] : [];
   if (paid()) { await backupLibrary(files, cloud, t => note.textContent = t); }
   if (page().firstChild !== tabs) return;  // użytkownik przeszedł już gdzie indziej
-  note.textContent = space(await info());
+  note.textContent = paid() ? space(await info()) : '';
   shown = files.filter(f => KINDS[kind][1].test(f.name));
   const local = new Set(files.map(f => f.name));
   for (const f of [...files, ...cloud.filter(c => !local.has(c.name))]) {
     if (!KINDS[kind][1].test(f.name)) continue;
     const card = el('div', 'card'), url = 'media/' + f.name, here = local.has(f.name);
+    const drop = icon('trash', button('Usuń', guard(() => remove(f.name, cloud.some(c => c.name === f.name)))));
     if (!here) {
       card.append(icon('cloud', el('b', '', f.name)), button('Pobierz z chmury', guard(async () => {
         const blob = check(await store().download(dir + '/' + f.name));
         await call('api/library', { name: f.name, data: await toBase64(blob) });
         await showLibrary();
-      })));
+      })), drop);
     } else {
       const is3d = f.name.endsWith('.glb'), isImage = /\.(png|jpg)$/.test(f.name);
       const view = el(is3d ? 'model-viewer' : isImage ? 'img' : 'audio');
@@ -255,7 +271,7 @@ async function showLibrary() {
       const get = icon('download', el('a', '', 'Pobierz')); get.href = url; get.download = f.name;
       const i = shown.indexOf(f);
       if (is3d || isImage) opens(view, i);
-      card.append(view, ...(is3d || isImage ? [] : [icon('expand', button('Powiększ', () => preview(i)))]), el('small', '', new Date(f.time * 1000).toLocaleString('pl') + ' · ' + size(f.size) + (cloud.some(c => c.name === f.name) ? ' · w chmurze' : '')), get);
+      card.append(view, ...(is3d || isImage ? [] : [icon('expand', button('Powiększ', () => preview(i)))]), el('small', '', new Date(f.time * 1000).toLocaleString('pl') + ' · ' + size(f.size) + (cloud.some(c => c.name === f.name) ? ' · w chmurze' : '')), get, drop);
     }
     grid.append(card);
   }

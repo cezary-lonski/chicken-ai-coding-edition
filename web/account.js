@@ -19,6 +19,8 @@ window.Konto = {
   draw: () => draw(),
   db: () => db,
   uid: () => profile?.id,
+  wallet: () => profile?.portfel || 0,
+  refresh: () => refresh(),
   addTokens(n) { localStorage.setItem(usageKey(), JSON.stringify([...usage(), [Date.now(), n]])); draw(); },
   blocked() {
     const [h3, week] = PLANS[plan()];
@@ -59,6 +61,7 @@ function draw() {
   $('#menu-name').textContent = profile ? name + '@chicken' : 'Nie zalogowano';
   $('#signout-btn').hidden = !profile;
   document.body.dataset.login = profile ? profile.login : '';
+  document.body.dataset.tier = p;
   dispatchEvent(new Event('konto'));
   bar('3h', 3 * 36e5, h3);
   bar('week', 7 * 864e5, week);
@@ -80,6 +83,7 @@ async function refresh() {
   if (!db) return draw();
   const { data: { session } } = await db.auth.getSession();
   if (!session) { profile = null; return draw(); }
+  await db.rpc('moj_team');  // wygasły zespół: wraca wcześniejszy plan
   const { data, error } = await db.from('profiles').select('id,login,portfel,plan,plan_until').single();
   if (error) $('#account-msg').textContent = 'Nie udało się pobrać konta.';
   else profile = data;
@@ -148,14 +152,6 @@ $('#transfer').onsubmit = async e => {
   if (!paid.error) $('#transfer-code').value = '';
   refresh();
 };
-document.querySelectorAll('[data-plan]').forEach(b => b.onclick = async () => {
-  const { plan: nowy, period } = b.dataset;
-  const co = `${nowy[0].toUpperCase() + nowy.slice(1)} na ${period === 'miesiac' ? 'miesiąc' : 'tydzień'} za ${b.textContent}`;
-  if (!db || !await ask(`Kupić ${co}?`, 'Kup')) return;
-  const { error } = await db.rpc('kup_plan_na', { nowy, okres: period });
-  say(error ? error.message : 'Plan włączony!');
-  refresh();
-});
 // po powrocie z przelewu odśwież saldo i plan
 addEventListener('focus', () => refresh());
 

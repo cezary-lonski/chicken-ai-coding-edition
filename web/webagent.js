@@ -69,7 +69,7 @@ async function press(name, times) {
 }
 
 // kliknięcia, których nie da się cofnąć, wymagają zgody
-const RISKY = /kup|zap[lł]a[cć]|p[lł]ac|zam[oó]w|usu[nń]|skasuj|wy[sś]lij|opublikuj|zaloguj|zarejestruj|buy|pay|order|delete|remove|send|submit|sign/i;
+const RISKY = /kup|zap[lł]a[cć]|p[lł]ac|zam[oó]w|usu[nń]|skasuj|wy[sś]lij|opublikuj|zaloguj|zarejestruj|za[lł][oó][zż]|buy|pay|order|delete|remove|send|submit|sign/i;
 
 // wprost wydane polecenia o kartach wykonuje od razu: mały model je myli
 function tabAsk(text) {
@@ -106,26 +106,37 @@ window.tabCommand = function (text, clear) {
   })();
 };
 
+// „wejdź na moją stronę adres” i nic więcej: otwiera i pyta, co dalej, zamiast klikać na ślepo
+const WORDS = /(?<!\p{L})(proszę|prosze|wejdź|wejdz|wejść|otwórz|otworz|odpal|pokaż|pokaz|idź|idz|na|do|w|mi|moją|moja|mojej|oją|tę|te|tą|stronę|strone|strona|stronie|chrome|chromie|przeglądarce|przegladarce|przeglądarkę|i)(?!\p{L})/giu;
+const onlyOpen = task => !task.replace(/https?:\/\/\S+|(?:[\w-]+\.)+[a-z]{2,}\S*/gi, '').replace(WORDS, '').replace(/[\s.,!:]+/g, '');
+
 window.browserAgent = async function (task, url, clear) {
   if (!current) { current = { title: task.slice(0, 40), mode, messages: [], tokens: 0 }; chats.unshift(current); }
   const chat = current;
+  const asked = task, earlier = chat.messages.filter(m => m.role === 'user').slice(-3).map(m => m.content.slice(0, 200));
   chat.messages.push({ role: 'user', content: task });
+  if (earlier.length) task = `${task}\nWcześniej w tej rozmowie użytkownik pisał (dla kontekstu): ${earlier.join(' | ')}`;
   clear();
   draw();
   const reply = { role: 'assistant', content: '', steps: [], info: 'Przeglądarka' };
-  const box = message(reply).children[0];
+  let box = message(reply).children[0], note = '', answering = false;
   busy = new AbortController();
   const signal = busy.signal;
   paintSend();
-  const paint = label => { box.replaceChildren(); showSteps(box, reply.steps); box.append(thinking(label)); $('#log').scrollTop = $('#log').scrollHeight; };
+  const paint = label => { box.replaceChildren(); showSteps(box, reply.steps); if (note) box.append(el('div', 'text', note)); box.append(thinking(label)); $('#log').scrollTop = $('#log').scrollHeight; };
   const done = [];
-  let before = '', same = 0;
+  const seen = new Map();  // ile razy ten sam krok w tym samym miejscu
   try {
     paint('Otwieram stronę…');
     window.chrome.webview.postMessage('browser:' + url);
     await sleep(url ? 3500 : 500);
     for (let i = 0; ; i++) {
       if (signal.aborted) throw new DOMException('', 'AbortError');
+      const more = heard(chat, reply);
+      if (more) {
+        box = more.box; note = ''; answering = true; i = 0; seen.clear();
+        task += '\nPotem użytkownik napisał (to ważniejsze, odpowiedz mu w say): ' + more.text;
+      } else if (i === 0 && url && onlyOpen(asked)) { reply.content = `Otworzyłem ${url}. Co mam tam zrobić?`; break; }
       if (i === 12) { reply.content = 'Zrobiłem 12 kroków i się zatrzymuję. Napisz, co kliknąć dalej.'; break; }
       paint('Patrzę na stronę…');
       const { page, image } = await look();
@@ -135,12 +146,14 @@ window.browserAgent = async function (task, url, clear) {
       const s = r.step, item = page.items[s.n];
       window.Konto?.addTokens(r.tokens);
       chat.tokens += r.tokens;
+      // w trakcie myślenia przyszła wiadomość: tego kroku już nie wykonuje
+      if (queue.length && !intent(queue[0])) continue;
+      if (answering) { note = s.say || ''; answering = false; }
       if (s.action === 'koniec') { reply.content = s.say; break; }
-      // trzy razy to samo na tym samym adresie: nie ma sensu klikać dalej (klawisze w grze się powtarzają)
-      const now = [s.action, s.n, page.url].join();
-      same = now === before && s.action !== 'klawisz' ? same + 1 : 0;
-      before = now;
-      if (same === 2) { reply.content = 'Utknąłem: ten krok nic nie zmienia. Napisz, co kliknąć.'; break; }
+      // trzeci raz to samo w tym samym miejscu (także na zmianę, np. gra i „Wróć”): krążę w kółko
+      const now = [s.action, item?.label ?? s.n, page.url].join();
+      if (s.action !== 'klawisz') seen.set(now, (seen.get(now) || 0) + 1);
+      if (seen.get(now) === 3) { reply.content = 'Krążę w kółko, więc się zatrzymuję. Napisz, co kliknąć.'; break; }
       let what, allowed = true;
       if (s.action === 'klik' && !item) {
         what = 'Szukam dalej';

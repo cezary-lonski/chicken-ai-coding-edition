@@ -233,7 +233,11 @@ function draw() {
     img.src = 'img/logo_t.png'; img.alt = ''; h.id = 'hello';
     w.append(img, h);
     $('#log').append(w);
-    $('#chips').replaceChildren(...CHIPS[mode].map(([ic, label, start]) => icon(ic, button(label, () => { $('#input').value = start; $('#input').focus(); grow(); }))));
+    $('#chips').replaceChildren(...CHIPS[mode].map(([ic, label, start]) => {
+      const b = icon(ic, button(label, () => { $('#input').value = start; $('#input').focus(); grow(); }));
+      if (['image', 'music', 'cube'].includes(ic)) b.dataset.min = 'pro';
+      return b;
+    }));
   }
   $('#input').placeholder = current ? 'Odpowiedz…' : mode === 'code' ? 'Opisz, co zbudować…' : 'Jak mogę pomóc?';
   $('#title').textContent = current ? current.title : '';
@@ -256,7 +260,8 @@ const LEVELS = {
 function picker() {
   const select = $(mode === 'code' ? '#coding' : '#effort');
   $('#picker summary').textContent = LEVELS[select.id][select.value][0] + ' ▾';
-  $('#efforts').replaceChildren(...[...select.options].map(o => {
+  // bez planu zostaje tylko ten poziom, którego można używać
+  $('#efforts').replaceChildren(...[...select.options].filter(o => !select.disabled || o.value === select.value).map(o => {
     const [name, about] = LEVELS[select.id][o.value], b = button('', () => {
       select.value = o.value;
       select.dispatchEvent(new Event('change'));
@@ -451,8 +456,8 @@ function intent(text) {
 
 // „odpal chroma i wejdź na ...” — tylko z tego, co wpisał użytkownik, nigdy z odpowiedzi modelu
 const OPEN = '(odpal|otwórz|otworz|włącz|wlacz|uruchom|wejdź|wejdz|wejć|wejdż)';
-const ACT = '(zagraj|pograj|sprawd[zź]|zobacz|przeczytaj|kliknij|poszukaj|znajd[zź]|przewi[nń]|naci[sś]nij|wpisz|graj)';
-const starts = (verbs, text) => new RegExp('^\\s*(?:(?:proszę|prosze|hej|teraz|a teraz|no)[\\s,]+)?' + verbs + '(?!\\p{L})', 'iu').test(text);
+const ACT = '(zagraj|pograj|sprawd[zź]|zobacz|przeczytaj|kliknij|poszukaj|znajd[zź]|przewi[nń]|naci[sś]nij|wpisz|graj|za[lł][oó][zżź](?=\\s+(?:\\S+\\s+)?kont)|zarejestruj|zaloguj|odbierz|kup|wr[oó][cć])';
+const starts = (verbs, text) => new RegExp('^\\s*(?:(?:proszę|prosze|hej|teraz|a teraz|no|a|to|ty|sam)[\\s,]+)*' + verbs + '(?!\\p{L})', 'iu').test(text);
 
 // czy to polecenie dla przeglądarki? null: nie; '': sama przeglądarka (albo ta już otwarta strona); inaczej adres
 function site(text, browsing) {
@@ -464,7 +469,7 @@ function site(text, browsing) {
   return /(?<!\p{L})(chrom|przegl[aą]dark)/iu.test(text) && !/(?<!\p{L})(kod|program|skrypt)/iu.test(text) ? '' : null;
 }
 
-async function browse(text, url, clear) {
+async function browse(text, url, clear, browsing) {
   if (!['max', 'ultra'].includes(window.Konto?.plan())) return tell('Otwieranie stron w Chrome jest od planu Max.');
   const builtIn = window.chickenBrowser && window.chrome?.webview;  // stare okno i zwykła przeglądarka: Chrome
   const where = builtIn ? 'wbudowanej przeglądarce' : 'osobnym Chrome';
@@ -472,7 +477,8 @@ async function browse(text, url, clear) {
   const rest = text.replace(/https?:\/\/\S+|\S+\.(pl|com|net|org|io|dev|eu|app|gg|tv|edu|gov)\S*/gi, '')
     .replace(new RegExp(OPEN + '|proszę|prosze|hej|teraz|chrom\\p{L}*|przegl[aą]dark\\p{L}*|stron\\p{L}*|(?<!\\p{L})(na|w|mi|moj\\p{L}*|t[eę])(?!\\p{L})', 'giu'), '');
   const task = builtIn && /\p{L}{3}/u.test(rest);
-  if (!await ask(url ? `Otworzyć ${url} w ${where} (bez Twojego konta)?` : `Otworzyć przeglądarkę (bez Twojego konta)?`, 'Otwórz') || busy) return;
+  // dalsze polecenie na już otwartej stronie nie pyta drugi raz o otwarcie
+  if (!(browsing && !url && task) && !await ask(url ? `Otworzyć ${url} w ${where} (bez Twojego konta)?` : `Otworzyć przeglądarkę (bez Twojego konta)?`, 'Otwórz') || busy) return;
   if (task) return window.browserAgent(text, url, clear);
   if (!current) { current = { title: text.slice(0, 40), mode, messages: [], tokens: 0 }; chats.unshift(current); }
   const chat = current;
@@ -601,15 +607,20 @@ async function agent(text, clear) {
   clear();
   draw();
   const reply = { role: 'assistant', content: '', steps: [], info: 'Agent' };
-  const box = message(reply).children[0];
+  let box = message(reply).children[0], note = '';
   busy = new AbortController();
   paintSend();
   const history = chat.messages.map(({ role, content }) => ({ role, content }));
-  const paint = () => { box.replaceChildren(); showSteps(box, reply.steps); box.append(thinking(doing(text))); $('#log').scrollTop = $('#log').scrollHeight; };
-  let tokens = 0, repeats = 0;
+  const paint = () => { box.replaceChildren(); showSteps(box, reply.steps); if (note) box.append(el('div', 'text', note)); box.append(thinking(doing(text))); $('#log').scrollTop = $('#log').scrollHeight; };
+  let tokens = 0, repeats = 0, answering = false;
   const written = new Map();
   try {
     for (let i = 0; ; i++) {
+      const more = heard(chat, reply);
+      if (more) {
+        box = more.box; text = more.text; note = ''; answering = true; i = 0;
+        history.push({ role: 'user', content: 'Nowa wiadomość ode mnie, ważniejsza niż wcześniejsze. Odpowiedz na nią w say i od razu się zastosuj:\n' + text });
+      }
       if (i === 15) { reply.content = 'Zrobiłem 15 kroków i się zatrzymuję. Napisz „dalej”, jeśli mam kontynuować.'; break; }
       paint();
       const r = await post('api/agent/step', { messages: history, coding: $('#coding').value }, busy.signal);
@@ -617,6 +628,9 @@ async function agent(text, clear) {
       const s = r.step;
       tokens += r.tokens;
       window.Konto?.addTokens(r.tokens);
+      // w trakcie myślenia przyszła wiadomość: tego kroku już nie wykonuje
+      if (queue.length && !intent(queue[0])) continue;
+      if (answering) { note = s.say || ''; answering = false; }
       history.push({ role: 'assistant', content: JSON.stringify(s) });
       if (s.action === 'done') { reply.content = s.say; break; }
       if (s.action === 'write' && written.get(s.path) === s.content) {
@@ -668,6 +682,20 @@ function paintQueue() {
   }));
 }
 
+// wiadomość wysłana, gdy agent pracuje, nie czeka na koniec: trafia do rozmowy między krokami.
+// Prośby o obraz, muzykę i 3D zostają w kolejce. Oddaje { text, box } albo null.
+function heard(chat, reply) {
+  if (!queue.length || intent(queue[0])) return null;
+  const text = queue.shift();
+  paintQueue();
+  if (reply.steps.length) chat.messages.push({ ...reply, content: reply.content || 'Przechodzę do Twojej nowej wiadomości.' });
+  chat.messages.push({ role: 'user', content: text });
+  reply.steps = [];
+  reply.content = '';
+  draw();
+  return { text, box: message(reply).children[0] };
+}
+
 // jedna praca naraz; po niej model bierze następną wiadomość z kolejki
 async function work(job) {
   working = true;
@@ -701,8 +729,10 @@ async function send(queued) {
   if (/(z )?innego (komputera|urz[aą]dzenia)/i.test(text) && await window.Projects?.fromOtherDevice()) return;
   const tab = window.chickenBrowser && window.tabCommand?.(text, clear);
   if (tab) return tab;
-  const url = site(text, current?.messages.at(-1)?.info === 'Przeglądarka');
-  if (url !== null) return browse(text, url, clear);
+  // przeglądarka była przed chwilą w użyciu: „załóż konto” dotyczy tej strony, nawet po zwykłej odpowiedzi w międzyczasie
+  const browsing = current?.messages.slice(-12).some(m => m.info === 'Przeglądarka');
+  const url = site(text, browsing);
+  if (url !== null) return browse(text, url, clear, browsing);
   const made = mode === 'chat' && intent(text);
   if (made) { clear(); return make(...made); }
   const limit = window.Konto?.blocked();
@@ -879,7 +909,6 @@ const openSettings = () => { window.Konto?.draw(); if (!$('#settings').open) $('
 $('#settings-btn').onclick = $('#usage-btn').onclick = openSettings;
 addEventListener('keydown', e => { if (e.ctrlKey && e.key === ',') { e.preventDefault(); openSettings(); } });
 $('#help-btn').onclick = () => tell('Enter wysyła, Shift+Enter robi nową linię, Ctrl+, otwiera ustawienia.\n\nChat: rozmowa, obrazy, muzyka i 3D (menu ＋).\nCode: gry i strony, a po wybraniu folderu agent pracuje na plikach.');
-$('#upgrade-btn').onclick = () => $('#account-btn').click();
 $('#signout-btn').onclick = () => $('#logout').click();
 $('#me-menu').addEventListener('toggle', () => window.Konto?.draw());
 $('#settings-close').onclick = () => $('#settings').close();
