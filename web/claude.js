@@ -50,7 +50,10 @@ function mockup(code, lang) {
 // still: praca już się skończyła lub stanęła, więc żaden punkt się nie kręci
 function todo(plan, at, still) {
   const list = make('ol', 'todo');
-  plan.forEach((step, i) => list.append(make('li', i < at ? 'ok' : i === at && !still ? 'now' : '', step)));
+  // at: numery zrobionych zadań (w starszych czatach: ile pierwszych)
+  const done = i => Array.isArray(at) ? at.includes(i) : i < at;
+  const now = plan.findIndex((_, i) => !done(i));
+  plan.forEach((step, i) => list.append(make('li', done(i) ? 'ok' : i === now && !still ? 'now' : '', step)));
   return list;
 }
 

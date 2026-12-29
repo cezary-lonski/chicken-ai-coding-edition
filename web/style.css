@@ -320,3 +320,6 @@ nav div{transition:background .15s,padding .15s}nav div:hover{padding-left:14px}
 .todo li.ok{text-decoration:line-through}.todo li.ok::before{content:"✓";border-color:#3f9d4c;color:#3f9d4c;font:700 9px/12px sans-serif;text-align:center}
 .todo li.now{color:var(--ink);font-weight:600}.todo li.now::before{border-style:dotted;border-width:3px;border-color:var(--accent);animation:spin 1.6s linear infinite}
 .fact{display:flex;align-items:center;gap:8px;padding:3px 0}.fact span{flex:1;overflow-wrap:anywhere}.fact .round{width:26px;height:26px}
+.live-code{margin:8px 0;padding:10px 14px;border-radius:12px;background:#2b2118;color:#f7ead0;font:12px/1.45 Consolas,monospace;white-space:pre;overflow:hidden;max-height:250px;animation:codein .3s ease}
+@keyframes codein{from{opacity:0;transform:translateY(6px)}}
+.live-code:empty{display:none}

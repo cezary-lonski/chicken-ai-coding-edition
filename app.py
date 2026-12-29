@@ -305,13 +305,20 @@ BOSS = ("Jesteś Chicken AI i rozmawiasz z użytkownikiem po polsku, krótko i r
         "ask: bez odpowiedzi użytkownika nie wiadomo, co zrobić (np. „zrób grę” bez tematu albo „popraw to” bez wskazania czego): "
         "w say jedno pytanie, w options 2-4 odpowiedzi. Gdy prośba mówi, co ma powstać, nie pytaj. "
         "reply: zwykłe pytanie, rozmowa lub podziękowanie: w say odpowiedź. "
+        "Przy code w tasks daj 3-7 krótkich zadań: każde to jedna funkcja do zrobienia, "
+        "np. „Dodawanie poruszania się WASD i skoku spacją”, „Dodawanie przeciwników”, „Dodawanie 4 leweli”. "
+        "Nie wpisuj tworzenia folderów ani plików i nie powtarzaj zadań. "
+        "W grze pierwsze zadanie to zawsze sterowanie postacią. Przykład: „platformówka o kocie” → tasks: "
+        "[\"Dodawanie poruszania się WASD i skoku spacją\", \"Dodawanie grawitacji i platform\", "
+        "\"Dodawanie przeciwników\", \"Dodawanie poziomów i przejścia dalej\", \"Dodawanie rysunków pixel art\"]. "
         "Przy code w say nie zadawaj pytań. Przykłady:\n"
         "„zrób grę” → {\"action\":\"ask\",\"say\":\"O czym ma być gra?\",\"task\":\"\",\"options\":[\"Wyścigi\",\"Platformówka\",\"Zbieranie jajek\"]}\n"
         "„zrób stronę o kotach” → {\"action\":\"code\",\"say\":\"Zlecam stronę o kotach.\",\"task\":\"Strona o kotach w pliku koty/index.html.\"}\n"
         "„popraw to” (a wcześniej nic nie powstało) → {\"action\":\"ask\",\"say\":\"Który plik mam poprawić i co w nim nie działa?\",\"task\":\"\"}\n"
         "W task opisz tylko to, o co prosi ten użytkownik, nie przepisuj przykładów.")
-BOSS_STEP = {"type": "object", "required": ["action", "say", "task"], "properties": {
+BOSS_STEP = {"type": "object", "required": ["action", "say", "task", "tasks"], "properties": {
     "action": {"enum": ["code", "ask", "reply"]}, "say": {"type": "string"}, "task": {"type": "string"},
+    "tasks": {"type": "array", "items": {"type": "string"}},
     "options": {"type": "array", "items": {"type": "string"}}}}
 
 def boss(messages, report=False, facts=None):
@@ -327,21 +334,44 @@ def boss(messages, report=False, facts=None):
     req = urllib.request.Request(OLLAMA + "/api/chat", json.dumps(payload).encode(), {"Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=900) as r:
         d = json.load(r)
-    return {"step": json.loads(d["message"]["content"]), "tokens": d.get("prompt_eval_count", 0) + d.get("eval_count", 0)}
+    step = json.loads(d["message"]["content"])
+    step["tasks"] = list(dict.fromkeys(step.get("tasks") or []))  # mały model lubi powtarzać punkty
+    return {"step": step, "tokens": d.get("prompt_eval_count", 0) + d.get("eval_count", 0)}
 
-def write_file(messages, model, path):
+def write_file(messages, model, path, tasks=(), piece=None):
     """Cały plik jako zwykły tekst: wciśnięty w pole JSON wychodził mały model ze szkieletem albo pustką."""
     ask = (f"Napisz teraz całą treść pliku „{path}” do mojego zadania. Plik ma działać od razu po otwarciu, "
            "bez skrótów, bez „tu dodaj resztę” i bez zewnętrznych bibliotek. Odpowiedz tylko treścią pliku w jednym bloku ```.")
-    payload = {"model": model, "stream": False, "options": {"num_ctx": 8192, "temperature": 0.2, "num_predict": 6000},
+    try:  # przy poprawkach koder musi widzieć, co już jest w pliku
+        with open(inside(folder(), path), encoding="utf-8", errors="replace") as f:
+            ask += "\nObecna treść pliku (popraw ją i rozbuduj, nie cofaj tego, co działa):\n" + f.read(8000)
+    except (OSError, ValueError, TypeError):
+        pass  # nowy plik
+    if tasks:  # koder sam zgłasza, co zrobił, żeby nie przełączać modeli po każdym pliku
+        ask += ("\nZadania od kierownika:\n" + "\n".join(f"{i}. {t}" for i, t in enumerate(tasks, 1))
+                + "\nZrób w tym pliku te, które do niego należą. Po bloku ``` dopisz jedną linię „ZROBIONE: numery” "
+                  "tylko z zadaniami, które ten kod naprawdę realizuje.")
+    payload = {"model": model, "stream": True, "options": {"num_ctx": 8192, "temperature": 0.2, "num_predict": 6000},
                "messages": [{"role": "system", "content": "Jesteś programistą. Piszesz kompletne, działające pliki."}]
                            + [m for m in messages if m["role"] == "user"][-6:] + [{"role": "user", "content": ask}]}
     req = urllib.request.Request(OLLAMA + "/api/chat", json.dumps(payload).encode(), {"Content-Type": "application/json"})
+    text, tokens = "", 0
     with urllib.request.urlopen(req, timeout=1800) as r:
-        d = json.load(r)
-    text = d["message"]["content"]
+        for line in r:
+            d = json.loads(line)
+            if d.get("error"):
+                raise RuntimeError(d["error"])
+            new = d.get("message", {}).get("content", "")
+            text += new
+            if piece and new:
+                piece(new)
+            tokens = d.get("eval_count", tokens)
+    report = re.search(r"\n\W*ZROBIONE:([\d ,i]*)\W*$", text)
+    done = [int(n) - 1 for n in re.findall(r"\d+", report.group(1)) if 0 < int(n) <= len(tasks)] if report else []
+    if report:
+        text = text[:report.start()]
     block = re.search(r"```[\w+-]*\n(.*?)(?:\n```|\Z)", text, re.S)
-    return (block.group(1) if block else text).strip() + "\n", d.get("eval_count", 0)
+    return (block.group(1) if block else text).strip() + "\n", tokens, done
 
 def agent_step(messages, model, facts=None):
     if len(messages) > 20:
@@ -356,9 +386,6 @@ def agent_step(messages, model, facts=None):
     with urllib.request.urlopen(req, timeout=1800) as r:
         d = json.load(r)
     step, tokens = json.loads(d["message"]["content"]), d.get("prompt_eval_count", 0) + d.get("eval_count", 0)
-    if step.get("action") == "write" and step.get("path"):
-        step["content"], more = write_file(messages, model, step["path"])
-        tokens += more
     return {"step": step, "tokens": tokens}
 
 # --- model czatu obsługuje boczną przeglądarkę: jeden krok na raz, patrzy na zrzut strony
@@ -617,6 +644,23 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.json({"/api/projects": project, "/api/sync": sync, "/api/library": library_add}[self.path](body))
             except Exception as e:
                 return self.json({"error": str(e)})
+        if self.path == "/api/agent/write":  # treść pliku leci po kawałku, żeby było widać kodowanie
+            self.send_response(200)
+            self.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
+            self.end_headers()
+            try:
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                model = pick("code", None, body.get("coding"))
+                if not model or not folder():
+                    raise ValueError("Brakuje modelu do kodu albo folderu")
+                content, tokens, done = write_file(body["messages"], model, str(body["path"]), body.get("tasks") or [],
+                                                   lambda new: self.emit({"text": new}))
+                self.emit({"content": content, "tokens": tokens, "done": done})
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                pass  # użytkownik wcisnął Stop: zamknięte połączenie zatrzymuje model
+            except Exception as e:
+                self.emit({"error": str(e)})
+            return
         if self.path in ("/api/folder", "/api/agent/step", "/api/agent/tool"):
             try:
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
